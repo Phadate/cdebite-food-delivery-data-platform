@@ -77,7 +77,7 @@ def test_export_table_to_parquet_uses_safe_identifiers_and_writes_batches(
     assert cursor.query.seq[3].string == "orders; DROP TABLE users"
     assert cursor.query.seq[-1].seq[0].string == "updated_at; DROP TABLE users"
 
-    output_files = list(
+    output_files = sorted(
         tmp_path.glob("postgres/orders; DROP TABLE users/ingest_date=*/part-*.parquet")
     )
     assert len(output_files) == 2
