@@ -1,0 +1,44 @@
+[project]
+name = "cdebite-food-delivery-data-platform"
+version = "0.1.0"
+description = "Unified ingestion and analytics platform for CDEBite"
+readme = "README.md"
+authors = [
+    { name = "phadate", email = "fayoded@gmail.com" }
+]
+requires-python = ">=3.11,<3.15"
+dependencies = [
+    "azure-identity>=1.25",
+    "azure-keyvault-secrets>=4.10",
+    "boto3>=1.42",
+    "google-api-python-client>=2.190",
+    "google-auth>=2.45",
+    "pandas>=2.3",
+    "psycopg2-binary>=2.9",
+    "pyarrow>=23",
+    "python-dotenv>=1.2",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "ingestion"
+module-root = "src"
+
+[dependency-groups]
+dev = [
+    "bandit>=1.9.4",
+    "mypy>=2.4.1",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.7",
+]
+
+[tool.mypy]
+ignore_missing_imports = true
+
+[tool.ruff]
+target-version = "py311"
