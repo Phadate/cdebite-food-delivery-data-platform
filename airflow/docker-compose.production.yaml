@@ -14,8 +14,8 @@ services:
       AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:${AIRFLOW_DB_PASSWORD:?Set AIRFLOW_DB_PASSWORD}@postgres/airflow
       AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?Set AIRFLOW_JWT_SECRET}
       AIRFLOW__API_AUTH__JWT_ISSUER: cdebite-production
-    ports:
-      - "127.0.0.1:8080:8080"
+    ports: !override
+      - "127.0.0.1:8081:8080"
 
   airflow-scheduler:
     image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}

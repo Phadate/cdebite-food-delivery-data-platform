@@ -122,6 +122,22 @@ variable "compute_subnet_address_prefix" {
   description = "compute subnet address prefix."
 }
 
+variable "compute_network_security_group_name" {
+  type        = string
+  default     = "nsg-cdebite-compute"
+  description = "Network security group for the compute subnet."
+}
+
+variable "compute_ssh_source_cidr" {
+  type        = string
+  description = "Single trusted public IPv4 CIDR allowed to SSH to the compute subnet, normally an address ending in /32."
+
+  validation {
+    condition     = can(cidrhost(var.compute_ssh_source_cidr, 0))
+    error_message = "compute_ssh_source_cidr must be a valid IPv4 or IPv6 CIDR."
+  }
+}
+
 variable "compute_public_ip_name" {
   type        = string
   default     = "pip-cdebite-prod-compute"
