@@ -427,3 +427,15 @@ FodyWeavers.xsd
 
 *.json
 data/
+dbt/target/
+dbt/dbt_packages/
+
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+*.tfvars
+*.tfvars.json
+!*.tfvars.example

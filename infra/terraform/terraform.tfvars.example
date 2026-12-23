@@ -1,0 +1,23 @@
+subscription_id             = "00000000-0000-0000-0000-000000000000"
+runtime_principal_object_id = "00000000-0000-0000-0000-000000000000"
+compute_ssh_public_key       = "~/.ssh/id_ed25519_cdebite.pub"
+
+# Optional overrides:
+# location                               = "northeurope"
+# create_blob_private_endpoint            = true
+# data_platform_resource_group_name       = "rg-cdebite-data-platform"
+# shared_resource_group_name              = "CDC_Lakehouse_Lab"
+# key_vault_name                          = "cdebitekv"
+# key_vault_location                      = "polandcentral"
+# storage_account_name_prefix             = "stcdebite"
+# databricks_workspace_name               = "cdebite-databricks"
+# databricks_managed_resource_group_name  = "rg-cdebite-databricks-managed"
+# databricks_access_connector_name       = "cdebite-databricks-access-connector"
+# compute_subnet_name                     = "snet-cdebite-prod-compute"
+# compute_public_ip_name                  = "pip-cdebite-prod-compute"
+# compute_network_interface_name          = "nic-cdebite-prod-compute"
+# compute_ip_configuration_name           = "ipconfig-cdebite-prod-compute"
+# compute_vm_name                         = "vm-cdebite-prod-compute"
+# compute_os_disk_name                    = "osdisk-cdebite-prod-compute"
+# vnet_name                               = "vnet-cdebite-data-platform"
+# vnet_address_space                      = "10.0.0.0/24"
