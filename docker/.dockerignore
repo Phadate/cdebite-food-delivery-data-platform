@@ -1,0 +1,26 @@
+# Local credentials and environment files
+.env
+.env.*
+!.env.EXAMPLE
+
+# Local data, logs, and runtime state
+data/
+airflow/logs/
+airflow/plugins/
+terraform.tfstate*
+*.tfstate*
+
+# Version control and local tooling
+.git/
+.venv/
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+node_modules/
+
+# Terraform working data
+**/.terraform/
