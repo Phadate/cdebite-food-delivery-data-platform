@@ -17,6 +17,7 @@ dependencies = [
     "psycopg2-binary>=2.9",
     "pyarrow>=23",
     "python-dotenv>=1.2",
+    "azure-storage-file-datalake>=12",
 ]
 
 [build-system]
@@ -30,11 +31,13 @@ module-root = "src"
 [dependency-groups]
 dev = [
     "bandit>=1.9.4",
+    "dbt-databricks>=1.10,<2.0",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.7",
+    "sqlfluff>=3,<4",
 ]
 
 [tool.mypy]

@@ -1,5 +1,7 @@
 import json
 import os
+import re
+from collections.abc import Mapping
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,6 +11,7 @@ import boto3
 import psycopg2
 import psycopg2.extensions
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from psycopg2 import sql
 
@@ -17,6 +20,13 @@ from ingestion.config import (
     AWS_SSM_PG_CREDENTIALS_PARAM,
     POSTGRES_SCHEMA,
 )
+
+WATERMARK_COLUMNS = {
+    "users": "updated_at",
+    "restaurants": "updated_at",
+    "orders": "updated_at",
+    "payments": "updated_at",
+}
 
 
 def get_postgres_credentials() -> dict[str, Any]:
@@ -82,6 +92,7 @@ def export_table_to_parquet(
     watermark_col: str | None = None,
     since_ts: str | None = None,
     until_ts: str | None = None,
+    batch_id: str | None = None,
 ) -> int:
     """Stream a table in batches and write Parquet part files. Returns total rows written."""
     if batch_size <= 0:
@@ -89,7 +100,11 @@ def export_table_to_parquet(
 
     ingested_at = datetime.now(UTC).isoformat()
     run_date = datetime.now(UTC).strftime("%Y-%m-%d")
-    table_out_dir = output_dir / "postgres" / table_name / f"ingest_date={run_date}"
+    partition_path = f"ingest_date={run_date}"
+    if batch_id:
+        safe_batch_id = re.sub(r"[^A-Za-z0-9_.=-]", "_", batch_id)
+        partition_path = f"{partition_path}/batch_id={safe_batch_id}"
+    table_out_dir = output_dir / "postgres" / table_name / partition_path
     table_out_dir.mkdir(parents=True, exist_ok=True)
 
     query = sql.SQL("SELECT * FROM {}.{}").format(
@@ -100,10 +115,20 @@ def export_table_to_parquet(
 
     conditions: list[sql.Composable] = []
     if watermark_col and since_ts:
-        conditions.append(sql.SQL("{} >= %s").format(sql.Identifier(watermark_col)))
+        conditions.append(sql.SQL("{} > %s").format(sql.Identifier(watermark_col)))
         params.append(since_ts)
     if watermark_col and until_ts:
-        conditions.append(sql.SQL("{} < %s").format(sql.Identifier(watermark_col)))
+        if since_ts:
+            conditions.append(
+                sql.SQL("{} <= %s").format(sql.Identifier(watermark_col))
+            )
+        else:
+            conditions.append(
+                sql.SQL("({} <= %s OR {} IS NULL)").format(
+                    sql.Identifier(watermark_col),
+                    sql.Identifier(watermark_col),
+                )
+            )
         params.append(until_ts)
     if conditions:
         query += sql.SQL(" WHERE ") + sql.SQL(" AND ").join(conditions)
@@ -134,20 +159,88 @@ def export_table_to_parquet(
     return total_rows
 
 
-def main() -> None:
+def get_table_watermark(
+    conn: psycopg2.extensions.connection,
+    table_name: str,
+    watermark_col: str,
+) -> Any | None:
+    """Read a table's high watermark using safely quoted identifiers."""
+    query = sql.SQL("SELECT MAX({}) FROM {}.{}").format(
+        sql.Identifier(watermark_col),
+        sql.Identifier(POSTGRES_SCHEMA),
+        sql.Identifier(table_name),
+    )
+    with conn.cursor() as cur:
+        cur.execute(query, [])
+        result = cur.fetchone()
+    return result[0] if result else None
+
+
+def get_local_watermarks(output_dir: Path) -> dict[str, str]:
+    """Find max timestamps in legacy full-load files for checkpoint bootstrap."""
+    watermarks: dict[str, str] = {}
+    for table_name, watermark_col in WATERMARK_COLUMNS.items():
+        table_dir = output_dir / "postgres" / table_name
+        values: list[Any] = []
+        for parquet_path in table_dir.glob("ingest_date=*/part-*.parquet"):
+            if watermark_col not in pq.read_schema(parquet_path).names:
+                continue
+            column = pq.read_table(parquet_path, columns=[watermark_col])[watermark_col]
+            maximum = pc.max(column).as_py()
+            if maximum is not None:
+                values.append(maximum)
+        if values:
+            maximum_value = max(values)
+            watermarks[table_name] = (
+                maximum_value.isoformat()
+                if isinstance(maximum_value, datetime)
+                else str(maximum_value)
+            )
+    return watermarks
+
+
+def main(
+    watermarks: Mapping[str, str] | None = None,
+    batch_id: str | None = None,
+) -> dict[str, str]:
     tables = ["users", "restaurants", "orders", "order_items", "payments", "couriers"]
     output_dir = Path(os.getenv("LOCAL_LANDING_DIR", "/tmp/cdebite_landing"))
     batch_size = int(os.getenv("PG_BATCH_SIZE", "10000"))
+    previous_watermarks = watermarks or {}
+    new_watermarks = dict(previous_watermarks)
 
-    with closing(connect_to_postgres()) as conn, conn:
-        for tbl in tables:
-            count = export_table_to_parquet(
-                conn=conn,
-                table_name=tbl,
-                output_dir=output_dir,
-                batch_size=batch_size,
-            )
-            print(f"{tbl}: wrote {count} rows to {output_dir}/postgres/{tbl}")
+    with closing(connect_to_postgres()) as conn:
+        conn.set_session(isolation_level="REPEATABLE READ", readonly=True)
+        with conn:
+            for tbl in tables:
+                watermark_col = WATERMARK_COLUMNS.get(tbl)
+                since_ts = previous_watermarks.get(tbl) if watermark_col else None
+                upper_value = (
+                    get_table_watermark(conn, tbl, watermark_col)
+                    if watermark_col
+                    else None
+                )
+                until_ts = (
+                    upper_value.isoformat()
+                    if isinstance(upper_value, datetime)
+                    else str(upper_value) if upper_value is not None else None
+                )
+                count = export_table_to_parquet(
+                    conn=conn,
+                    table_name=tbl,
+                    output_dir=output_dir,
+                    batch_size=batch_size,
+                    watermark_col=watermark_col,
+                    since_ts=since_ts,
+                    until_ts=until_ts,
+                    batch_id=batch_id,
+                )
+                if watermark_col and until_ts is not None and (
+                    since_ts is None or until_ts > since_ts
+                ):
+                    new_watermarks[tbl] = until_ts
+                print(f"{tbl}: wrote {count} rows to {output_dir}/postgres/{tbl}")
+    return new_watermarks
 
 
 if __name__ == "__main__":

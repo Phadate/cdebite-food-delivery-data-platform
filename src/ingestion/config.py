@@ -37,4 +37,5 @@ AZURE_GOOGLE_SERVICE_ACCOUNT_SECRET_NAME = os.getenv(
 )
 GOOGLE_SPREADSHEET_IDS = parse_csv_env("GOOGLE_SPREADSHEET_IDS")
 LOCAL_LANDING_DIR = os.getenv("LOCAL_LANDING_DIR", "/tmp/cdebite_landing")
+AZURE_STORAGE_CONTAINER_LANDING = os.getenv("AZURE_STORAGE_CONTAINER_LANDING")
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
