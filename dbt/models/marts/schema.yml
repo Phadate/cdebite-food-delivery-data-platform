@@ -1,0 +1,33 @@
+version: 2
+
+models:
+  - name: fct_payment_attempts
+    description: One row per payment attempt, preserving status, method and retry number for payment reliability analysis.
+    columns:
+      - name: payment_id
+        data_tests: [not_null, unique]
+      - name: order_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('int_postgres__orders')
+                field: order_id
+      - name: payment_status
+        data_tests: [not_null]
+  - name: fct_payment_reliability
+    description: One row per order, summarizing payment attempts without counting retries as additional sales.
+    columns:
+      - name: order_id
+        data_tests: [not_null, unique]
+      - name: payment_outcome
+        data_tests: [not_null]
+  - name: fct_delivery_stage_times
+    description: One row per order with observed lifecycle timestamps and stage durations in UTC minutes. is_late_over_60_minutes_analytical applies an analytical >60-minute rule to delivered orders only; it is not a source-defined SLA.
+    columns:
+      - name: order_id
+        data_tests: [not_null, unique]
+      - name: order_date
+        data_tests: [not_null]
+      - name: is_late_over_60_minutes_analytical
+        description: Null until delivered; true only when observed placement-to-delivery duration is greater than 60 minutes.

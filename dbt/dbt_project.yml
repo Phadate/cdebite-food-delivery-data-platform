@@ -1,0 +1,28 @@
+name: cdebite
+version: 1.0.0
+config-version: 2
+profile: cdebite
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  cdebite:
+    staging:
+      +schema: bronze
+      +materialized: incremental
+      +incremental_strategy: append
+      +on_schema_change: fail
+      +file_format: delta
+    intermediate:
+      +schema: silver
+      +materialized: view
+    marts:
+      +schema: gold
+      +materialized: table
+      +file_format: delta
+
+vars:
+  landing_container: "{{ env_var('AZURE_STORAGE_CONTAINER_LANDING', 'landing') }}"

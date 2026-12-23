@@ -1,0 +1,27 @@
+version: 2
+
+models:
+  - name: stg_postgres__users
+    description: Raw Parquet records for PostgreSQL users plus the source file path and dbt load timestamp.
+  - name: stg_postgres__restaurants
+    description: Raw Parquet records for PostgreSQL restaurants plus file lineage metadata.
+  - name: stg_postgres__orders
+    description: Raw Parquet records for PostgreSQL orders plus file lineage metadata.
+  - name: stg_postgres__order_items
+    description: Raw Parquet records for PostgreSQL order items plus file lineage metadata.
+  - name: stg_postgres__payments
+    description: Raw Parquet records for PostgreSQL payments plus file lineage metadata.
+  - name: stg_postgres__couriers
+    description: Raw Parquet records for PostgreSQL couriers plus file lineage metadata.
+  - name: stg_s3__app_events
+    description: Raw S3 application event Parquet records plus file lineage metadata.
+  - name: stg_s3__driver_gps_pings
+    description: Raw S3 GPS Parquet records, including precise coordinates, plus file lineage metadata; access must remain restricted.
+  - name: stg_google_sheets__courier_shifts_incentives
+    description: Raw courier shift and incentive sheet records plus file lineage metadata.
+  - name: stg_google_sheets__marketing_campaigns_promos
+    description: Raw marketing and promotion sheet records plus file lineage metadata.
+  - name: stg_google_sheets__restaurant_commission_contracts
+    description: Raw commission contract sheet records plus file lineage metadata.
+  - name: stg_google_sheets__support_refunds_disputes
+    description: Raw support and refund sheet records plus file lineage metadata.
