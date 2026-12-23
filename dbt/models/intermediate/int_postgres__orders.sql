@@ -1,0 +1,2 @@
+{{ config(alias="stg_postgres__orders") }}
+{{ latest_by_key(ref('stg_postgres__orders'), ['order_id'], ['updated_at', '_ingested_at'], ['order_id', 'user_id', 'restaurant_id', 'courier_id', 'promo_code', 'order_status', 'subtotal_amount', 'delivery_fee', 'discount_amount', 'total_amount', 'placed_at', 'preparing_at', 'picked_up_at', 'delivered_at', 'cancelled_at', 'updated_at', '_ingested_at', '_source_file_path', '_bronze_loaded_at']) }}
