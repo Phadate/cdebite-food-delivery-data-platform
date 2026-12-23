@@ -1,0 +1,46 @@
+services:
+  airflow-init:
+    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}
+    pull_policy: always
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:${AIRFLOW_DB_PASSWORD:?Set AIRFLOW_DB_PASSWORD}@postgres/airflow
+      AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?Set AIRFLOW_JWT_SECRET}
+      AIRFLOW__API_AUTH__JWT_ISSUER: cdebite-production
+
+  airflow-apiserver:
+    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}
+    pull_policy: always
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:${AIRFLOW_DB_PASSWORD:?Set AIRFLOW_DB_PASSWORD}@postgres/airflow
+      AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?Set AIRFLOW_JWT_SECRET}
+      AIRFLOW__API_AUTH__JWT_ISSUER: cdebite-production
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  airflow-scheduler:
+    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}
+    pull_policy: always
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:${AIRFLOW_DB_PASSWORD:?Set AIRFLOW_DB_PASSWORD}@postgres/airflow
+      AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?Set AIRFLOW_JWT_SECRET}
+      AIRFLOW__API_AUTH__JWT_ISSUER: cdebite-production
+
+  airflow-dag-processor:
+    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}
+    pull_policy: always
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:${AIRFLOW_DB_PASSWORD:?Set AIRFLOW_DB_PASSWORD}@postgres/airflow
+      AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?Set AIRFLOW_JWT_SECRET}
+      AIRFLOW__API_AUTH__JWT_ISSUER: cdebite-production
+
+  airflow-triggerer:
+    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}
+    pull_policy: always
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:${AIRFLOW_DB_PASSWORD:?Set AIRFLOW_DB_PASSWORD}@postgres/airflow
+      AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?Set AIRFLOW_JWT_SECRET}
+      AIRFLOW__API_AUTH__JWT_ISSUER: cdebite-production
+
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:?Set AIRFLOW_DB_PASSWORD}
