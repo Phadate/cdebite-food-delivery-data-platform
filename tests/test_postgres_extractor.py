@@ -1,6 +1,8 @@
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Self
 
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
@@ -99,6 +101,71 @@ def test_export_table_to_parquet_rejects_invalid_batch_size(tmp_path: Path) -> N
         )
 
     assert connection.cursor_calls == 0
+
+
+def test_export_table_to_parquet_keeps_each_batch_in_a_distinct_partition(
+    tmp_path: Path,
+) -> None:
+    cursor = FakeCursor([[(1, "ok")]], [("id",), ("status",)])
+    connection = FakeConnection(cursor)
+
+    count = postgres_extractor.export_table_to_parquet(
+        connection,
+        "orders",
+        tmp_path,
+        batch_id="scheduled__2026-12-22T00:00:00+00:00",
+    )
+
+    assert count == 1
+    output_files = list(
+        tmp_path.glob(
+            "postgres/orders/ingest_date=*/"
+            "batch_id=scheduled__2026-12-22T00_00_00_00_00/part-*.parquet"
+        )
+    )
+    assert len(output_files) == 1
+
+
+def test_get_local_watermarks_uses_only_legacy_full_load_partitions(
+    tmp_path: Path,
+) -> None:
+    timestamp = pa.array(
+        [
+            datetime(2026, 12, 20, tzinfo=UTC),
+            datetime(2026, 12, 21, tzinfo=UTC),
+        ],
+        type=pa.timestamp("us", tz="UTC"),
+    )
+    for table_name, watermark_col in postgres_extractor.WATERMARK_COLUMNS.items():
+        baseline_dir = (
+            tmp_path
+            / "postgres"
+            / table_name
+            / "ingest_date=2026-12-21"
+        )
+        baseline_dir.mkdir(parents=True)
+        pq.write_table(
+            pa.table({watermark_col: timestamp}),
+            baseline_dir / "part-00000.parquet",
+        )
+        batch_dir = baseline_dir / "batch_id=failed-run"
+        batch_dir.mkdir()
+        pq.write_table(
+            pa.table(
+                {
+                    watermark_col: pa.array(
+                        [datetime(2026, 12, 22, tzinfo=UTC)],
+                        type=timestamp.type,
+                    )
+                }
+            ),
+            batch_dir / "part-00000.parquet",
+        )
+
+    assert postgres_extractor.get_local_watermarks(tmp_path) == {
+        table_name: "2026-12-21T00:00:00+00:00"
+        for table_name in postgres_extractor.WATERMARK_COLUMNS
+    }
 
 
 def test_export_table_to_parquet_requires_column_metadata(tmp_path: Path) -> None:
