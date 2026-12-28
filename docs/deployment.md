@@ -1,59 +1,46 @@
-# Deployment
+# Production deployment
 
-## Infrastructure
+GitHub Actions publishes the Linux AMD64 Airflow image to Docker Hub with a full Git commit SHA tag. The separate CD workflow resolves that tag to a digest and applies the digest to the VM. Airflow runs the production dbt models after data lands. CI runs the integration build against `cdebite_test`.
 
-Follow [Azure infrastructure](azure-infrastructure.md) for production Terraform deployment.
+## Prepare the VM and release
 
-## Application image
+- Provision Azure and Databricks using the two [Terraform roots](azure-infrastructure.md). Install Docker Engine and Compose v2 on the VM.
+- Put the release's local and production Compose files and [startup wrapper](../airflow/scripts/start-production.sh) in the VM checkout. The workflow uses a fixed checkout directory and the wrapper contains a configured registry login username. Update them for your own VM and Docker Hub account. CD changes the image reference and restarts services. It does not copy updated host files.
+- Keep the VM root `.env` protected. Set `AZURE_KEY_VAULT_URL` and `AIRFLOW_IMAGE=<DOCKERHUB_USER>/cdebite-airflow@sha256:<IMAGE_DIGEST>`. Fill in the nonsecret runtime settings in `.env.production` from [the production example](../.env.production.example).
+- Populate [the Key Vault secrets](../README.md#3-populate-azure-key-vault), including the Docker Hub pull token and the matching PostgreSQL secret and SQLAlchemy URI. Airflow uses a runtime secret file in `/run` for the database container. The startup wrapper recreates it after VM boot.
+- Configure the GitHub `production` environment with reviewers, restrict it to `main` and set Azure OIDC and Docker Hub credentials as described in [the CI/CD setup](../README.md#6-configure-github-actions-and-deploy). CD uses the production VM scope. The test dbt principal is a different role from the Azure deployment identity.
 
-Build the custom Airflow image:
+## Deploy and verify
+
+On `main`, open **Publish Airflow image** and copy the successful build's full commit SHA. Record the old digest for recovery. Dispatch **CD** with that SHA, select whether the VM needs to start and approve the GitHub environment deployment. Use a window without an active production DAG because Compose can recreate the worker.
+
+The [CD workflow](../.github/workflows/cd.yml) runs Bash in Azure VM Run Command. It writes the digest to the Compose environment, pulls the image, runs Compose and checks the deployed digest and container health. A guest verification marker is required for the GitHub job to pass. The current health wait is 5-15 minutes. If it times out, inspect the running containers before retrying. The new digest can already be active while health checks are still failing.
+
+For bootstrap or authorized manual recovery, use the wrapper from the VM checkout.
 
 ```bash
-docker compose --env-file .env \
-  -f airflow/docker-compose.yaml build
+sudo ./airflow/scripts/start-production.sh config --quiet
+sudo ./airflow/scripts/start-production.sh pull
+sudo ./airflow/scripts/start-production.sh up -d --no-build --pull never
+sudo ./airflow/scripts/start-production.sh ps
+sudo ./airflow/scripts/start-production.sh exec airflow-scheduler airflow dags list-import-errors
 ```
 
-For the Azure VM, use the published image instead of building on the VM. The
-production overlay keeps the local development Compose file intact:
+A healthy run has a successful init container and healthy API server, scheduler, DAG processor, triggerer, Celery worker, PostgreSQL and Redis. The production API server is bound to VM loopback. Use an SSH tunnel to access it.
 
-1. In the successful Docker Hub workflow run, copy the immutable image tag that
-   contains the Git SHA. Set `AIRFLOW_IMAGE` in the VM's root `.env` to
-   `your-dockerhub-username/cdebite-airflow:<git-sha>`; do not deploy `latest`.
-2. Keep the root `.env` limited to Compose interpolation settings:
-   `AIRFLOW_IMAGE`, `AZURE_KEY_VAULT_URL`, `AZURE_KEY_VAULT_NAME`, and
-   `AIRFLOW_DB_PASSWORD_FILE=/run/cdebite-airflow/postgres_password`. Copy
-   `.env.production.example` to `.env.production` and fill in nonsecret source,
-   storage, spreadsheet, and Databricks endpoint settings. The production overlay
-   replaces the local `.env` container injection, so credentials in the local
-   development `.env` are not passed to production containers. Put Airflow's
-   Fernet key, SQLAlchemy URI, JWT secret, API secret key, initial admin
-   password, Databricks service principal values, and AWS credentials in the
-   Key Vault names listed in
-   [the Airflow production setup](../dbt/README.md#airflow-production-secrets-and-executor).
-   The SQLAlchemy URI password must match `airflow-postgres-password`.
-3. If the Docker Hub repository is private, authenticate on the VM with a
-   read-only Docker Hub access token. Supply it to `docker login` through
-   standard input; do not put the token in this file or in shell history.
-4. From the repository root on the VM, pull and start the pinned image through
-   the managed-identity bootstrap script. It refreshes the root-only Postgres
-   password file under `/run` each time, then runs Docker Compose:
+```bash
+ssh -N -L 8081:127.0.0.1:8081 '<VM_USER>@<VM_HOST>'
+```
 
-   ```bash
-   ./airflow/scripts/start-production.sh pull
-   ./airflow/scripts/start-production.sh up -d --no-build
-   ```
+In Airflow, verify the three source tasks and `run_dbt_build` in one production run. Review the dbt test summary, check the task logs in `airflow-logs`, and confirm the terminal email if notifications are enabled.
 
-   Use the same script for subsequent `restart`, `stop`, or `down` operations,
-   so the Postgres secret file is present whenever the Postgres container starts.
+## Recovery
 
-The production overlay binds the Airflow UI to `127.0.0.1:8080`. Connect to it
-through an SSH tunnel instead of exposing port 8080 to the internet. The Azure
-compute VM must be started before deployment. Restrict its SSH network rule to
-your own public IP before starting it; the VM's compute subnet currently has no
-network security group attached. The VM is presently deallocated.
+| Symptom | Check first |
+| --- | --- |
+| Green control-plane request with no deployed image | Check the guest verification marker and the running container image. An accepted Run Command request alone does not prove the script deployed anything. |
+| PostgreSQL stops after reboot | Rerun the startup wrapper so the managed identity can fetch the runtime password file. Verify vault access and the secret mount before starting the stack. |
+| Worker or DAG processor still unhealthy | Inspect container health results and VM load. The production overlay caps worker concurrency at two and DAG parsing at one process. Confirm the VM has that overlay before tuning further. |
+| dbt SQL session fails or staging reads are denied | Verify the service principal's SQL entitlement and warehouse access, then check the exact compiled Landing path against the location with `READ FILES`. |
 
-## CI/CD
-
-GitHub Actions validates Python checks and Terraform formatting/validation on pull requests.
-
-Production infrastructure changes should be applied only after review and approval.
+If a release must be rolled back, redeploy the recorded previous digest if retained in Docker Hub. Check host file compatibility before changing the pin and verify the stack again. The workflow does not automatically roll back. Retain the PostgreSQL volume during routine deployment and recovery.
