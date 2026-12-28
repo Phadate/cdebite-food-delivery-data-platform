@@ -26,6 +26,7 @@ orders_with_city as (
     select
         orders.order_id,
         to_date(orders.placed_at) as order_date,
+        to_date(from_utc_timestamp(orders.placed_at, 'Europe/Lisbon')) as order_date_lisbon,
         orders.placed_at,
         orders.order_status,
         orders.restaurant_id,
@@ -50,6 +51,7 @@ orders_with_city as (
 select
     order_id,
     order_date,
+    order_date_lisbon,
     placed_at,
     order_status,
     restaurant_id,

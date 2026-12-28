@@ -53,6 +53,11 @@ output "databricks_workspace_id" {
   value       = module.databricks.workspace_id
 }
 
+output "dbt_service_principal_application_id" {
+  description = "Client ID for the Airflow dbt runtime service principal."
+  value       = azuread_application_registration.dbt.client_id
+}
+
 output "virtual_network_id" {
   description = "Resource ID of the platform virtual network."
   value       = module.network.virtual_network_id

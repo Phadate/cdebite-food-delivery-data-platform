@@ -3,22 +3,67 @@ cdebite:
   outputs:
     dev:
       type: databricks
-      catalog: "{{ env_var('DATABRICKS_CATALOG', 'cdebite') }}"
-      schema: "{{ env_var('DBT_SCHEMA', 'silver') }}"
+      catalog: cdebite_dev
+      schema: bronze
       host: "{{ env_var('DATABRICKS_HOST', 'replace-with-workspace-host') | replace('https://', '') | replace('http://', '') }}"
       http_path: "{{ env_var('DATABRICKS_HTTP_PATH', 'replace-with-sql-warehouse-http-path') }}"
       auth_type: oauth
-      threads: 4
+      threads: 1
       connect_timeout: 60
       connect_retries: 2
-    service:
+    test:
       type: databricks
-      catalog: "{{ env_var('DATABRICKS_CATALOG', 'cdebite') }}"
-      schema: "{{ env_var('DBT_SCHEMA', 'silver') }}"
+      catalog: cdebite_test
+      schema: bronze
       host: "{{ env_var('DATABRICKS_HOST', 'replace-with-workspace-host') | replace('https://', '') | replace('http://', '') }}"
       http_path: "{{ env_var('DATABRICKS_HTTP_PATH', 'replace-with-sql-warehouse-http-path') }}"
-      token: "{{ env_var('DATABRICKS_TOKEN', '') }}"
-      auth_type: databricks_cli
-      threads: 4
+      auth_type: oauth
+      azure_client_id: "{{ env_var('DATABRICKS_CLIENT_ID', '') }}"
+      azure_client_secret: "{{ env_var('DATABRICKS_CLIENT_SECRET', '') }}"
+      threads: 1
       connect_timeout: 60
       connect_retries: 2
+    prod:
+      type: databricks
+      catalog: cdebite_prod
+      schema: bronze
+      host: "{{ env_var('DATABRICKS_HOST', 'replace-with-workspace-host') | replace('https://', '') | replace('http://', '') }}"
+      http_path: "{{ env_var('DATABRICKS_HTTP_PATH', 'replace-with-sql-warehouse-http-path') }}"
+      auth_type: oauth
+      azure_client_id: "{{ env_var('DATABRICKS_CLIENT_ID', '') }}"
+      azure_client_secret: "{{ env_var('DATABRICKS_CLIENT_SECRET', '') }}"
+      threads: 1
+      connect_timeout: 60
+      connect_retries: 2
+
+elementary:
+  target: dev
+  outputs:
+    dev:
+      type: databricks
+      catalog: cdebite_dev
+      schema: elementary
+      host: "{{ env_var('DATABRICKS_HOST', 'replace-with-workspace-host') | replace('https://', '') | replace('http://', '') }}"
+      http_path: "{{ env_var('DATABRICKS_HTTP_PATH', 'replace-with-sql-warehouse-http-path') }}"
+      auth_type: oauth
+      threads: 1
+    test:
+      type: databricks
+      catalog: cdebite_test
+      schema: elementary
+      host: "{{ env_var('DATABRICKS_HOST', 'replace-with-workspace-host') | replace('https://', '') | replace('http://', '') }}"
+      http_path: "{{ env_var('DATABRICKS_HTTP_PATH', 'replace-with-sql-warehouse-http-path') }}"
+      auth_type: oauth
+      azure_client_id: "{{ env_var('DATABRICKS_CLIENT_ID', '') }}"
+      azure_client_secret: "{{ env_var('DATABRICKS_CLIENT_SECRET', '') }}"
+      threads: 1
+    prod:
+      type: databricks
+      catalog: cdebite_prod
+      schema: elementary
+      host: "{{ env_var('DATABRICKS_HOST', 'replace-with-workspace-host') | replace('https://', '') | replace('http://', '') }}"
+      http_path: "{{ env_var('DATABRICKS_HTTP_PATH', 'replace-with-sql-warehouse-http-path') }}"
+      auth_type: oauth
+      azure_client_id: "{{ env_var('DATABRICKS_CLIENT_ID', '') }}"
+      azure_client_secret: "{{ env_var('DATABRICKS_CLIENT_SECRET', '') }}"
+      threads: 1

@@ -42,7 +42,7 @@ variable "storage_account_name_prefix" {
 variable "storage_container_names" {
   type        = list(string)
   default     = ["landing", "bronze", "silver", "gold", "metastore"]
-  description = "ADLS Gen2 containers for raw and modeled data."
+  description = "ADLS Gen2 containers for raw and modeled data; Terraform also ensures the dedicated airflow-logs container exists."
 }
 
 variable "storage_network_default_action" {
@@ -120,6 +120,22 @@ variable "compute_subnet_address_prefix" {
   type        = string
   default     = "10.0.0.240/28"
   description = "compute subnet address prefix."
+}
+
+variable "compute_network_security_group_name" {
+  type        = string
+  default     = "nsg-cdebite-compute"
+  description = "Network security group for the compute subnet."
+}
+
+variable "compute_ssh_source_cidr" {
+  type        = string
+  description = "Single trusted public IPv4 CIDR allowed to SSH to the compute subnet, normally an address ending in /32."
+
+  validation {
+    condition     = can(cidrhost(var.compute_ssh_source_cidr, 0))
+    error_message = "compute_ssh_source_cidr must be a valid IPv4 or IPv6 CIDR."
+  }
 }
 
 variable "compute_public_ip_name" {

@@ -1,4 +1,6 @@
+import hashlib
 import json
+import logging
 import os
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,6 +15,8 @@ from ingestion.config import (
     S3_EVENTS_PREFIX,
     S3_GPS_PREFIX,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def normalize_prefix(prefix: str) -> str:
@@ -52,7 +56,24 @@ def write_metadata(
     ingested_at: str,
 ) -> None:
     """Write a sidecar manifest for an exact S3 object copy."""
-    metadata = {
+    metadata = _metadata_payload(bucket, key, object_details, ingested_at)
+    metadata_path = output_path.with_suffix(".metadata.json")
+    temp_path = metadata_path.with_name(metadata_path.name + ".tmp")
+
+    try:
+        temp_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+        temp_path.replace(metadata_path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def _metadata_payload(
+    bucket: str,
+    key: str,
+    object_details: dict[str, Any],
+    ingested_at: str,
+) -> dict[str, Any]:
+    return {
         "_ingested_at": ingested_at,
         "_source_system": "aws_s3",
         "_source_bucket": bucket,
@@ -65,14 +86,6 @@ def write_metadata(
             else None
         ),
     }
-    metadata_path = output_path.with_suffix(".metadata.json")
-    temp_path = metadata_path.with_name(metadata_path.name + ".tmp")
-
-    try:
-        temp_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
-        temp_path.replace(metadata_path)
-    finally:
-        temp_path.unlink(missing_ok=True)
 
 
 def is_current_object(
@@ -102,9 +115,12 @@ def extract_s3_prefix(
     bucket: str,
     source_prefix: str,
     dataset_name: str,
-    output_dir: Path,
+    output_dir: Path | None,
+    landing_writer: Any | None = None,
 ) -> int:
-    """Download all Parquet objects beneath a prefix to an idempotent local path."""
+    """Copy Parquet objects to ADLS, or stage locally for standalone CLI use."""
+    if landing_writer is None and output_dir is None:
+        raise ValueError("output_dir is required when no ADLS landing writer is set")
     prefix = normalize_prefix(source_prefix)
     ingested_at = datetime.now(UTC).isoformat()
     paginator = s3_client.get_paginator("list_objects_v2")
@@ -117,6 +133,64 @@ def extract_s3_prefix(
                 continue
 
             relative_path = relative_s3_path(key, prefix)
+            relative_object_path = Path(dataset_name) / relative_path
+            metadata_relative_path = relative_object_path.with_suffix(
+                ".metadata.json"
+            )
+
+            if landing_writer is not None:
+                saved_metadata = landing_writer.read_json(
+                    metadata_relative_path.as_posix()
+                )
+                source_etag = object_details.get("ETag")
+                same_source = (
+                    saved_metadata is not None
+                    and saved_metadata.get("_source_bucket") == bucket
+                    and saved_metadata.get("_source_key") == key
+                    and saved_metadata.get("_adls_path")
+                    and (
+                        saved_metadata.get("_source_etag") == source_etag
+                        if source_etag is not None
+                        else saved_metadata.get("_source_size")
+                        == object_details.get("Size")
+                    )
+                )
+                if same_source:
+                    landing_writer.record_existing(
+                        relative_object_path.as_posix(),
+                        physical_path=saved_metadata["_adls_path"],
+                    )
+                    landing_writer.record_existing(
+                        metadata_relative_path.as_posix(),
+                        is_data_file=False,
+                    )
+                    continue
+
+                response = s3_client.get_object(Bucket=bucket, Key=key)
+                try:
+                    object_content = response["Body"].read()
+                finally:
+                    response["Body"].close()
+                physical_path = landing_writer.write_bytes(
+                    relative_object_path.as_posix(),
+                    object_content,
+                )
+                metadata = _metadata_payload(
+                    bucket,
+                    key,
+                    object_details,
+                    ingested_at,
+                )
+                metadata["_adls_path"] = physical_path
+                metadata["_sha256"] = hashlib.sha256(object_content).hexdigest()
+                landing_writer.write_pointer(
+                    metadata_relative_path.as_posix(),
+                    json.dumps(metadata, indent=2).encode("utf-8"),
+                )
+                downloaded += 1
+                continue
+
+            assert output_dir is not None
             output_path = output_dir / "s3" / dataset_name / relative_path
             output_path.parent.mkdir(parents=True, exist_ok=True)
             if is_current_object(output_path, bucket, key, object_details):
@@ -143,11 +217,15 @@ def extract_s3_prefix(
     return downloaded
 
 
-def main() -> None:
+def main(landing_writer: Any | None = None) -> None:
     if not S3_BUCKET:
         raise ValueError("AWS_S3_BUCKET is required")
 
-    output_dir = Path(os.getenv("LOCAL_LANDING_DIR", "/tmp/cdebite_landing"))
+    output_dir = (
+        Path(os.getenv("LOCAL_LANDING_DIR", "/tmp/cdebite_landing"))
+        if landing_writer is None
+        else None
+    )
     s3_client = boto3.Session(region_name=AWS_REGION).client("s3")
     datasets = {
         "app_events": combine_s3_prefix(S3_BASE_PREFIX, S3_EVENTS_PREFIX),
@@ -161,11 +239,17 @@ def main() -> None:
             prefix,
             dataset_name,
             output_dir,
+            landing_writer=landing_writer,
         )
-        print(
-            f"{dataset_name}: downloaded {count} objects from s3://{S3_BUCKET}/{prefix}"
+        logger.info(
+            "Downloaded S3 extract dataset=%s objects=%d bucket=%s prefix=%s",
+            dataset_name,
+            count,
+            S3_BUCKET,
+            prefix,
         )
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
     main()

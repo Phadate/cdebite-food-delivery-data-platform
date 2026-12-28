@@ -1,6 +1,7 @@
 locals {
-  storage_account_name = data.terraform_remote_state.azure.outputs.storage_account_name
-  access_connector_id  = data.terraform_remote_state.azure.outputs.databricks_access_connector_id
+  storage_account_name                 = data.terraform_remote_state.azure.outputs.storage_account_name
+  access_connector_id                  = data.terraform_remote_state.azure.outputs.databricks_access_connector_id
+  dbt_service_principal_application_id = data.terraform_remote_state.azure.outputs.dbt_service_principal_application_id
 }
 
 resource "databricks_storage_credential" "access_connector" {
@@ -25,25 +26,6 @@ resource "databricks_external_location" "this" {
 
   credential_name = databricks_storage_credential.access_connector.name
   comment         = "CDEBite ${each.key} ADLS Gen2 container."
-}
-
-resource "databricks_catalog" "cdebite" {
-  name          = var.catalog_name
-  storage_root  = databricks_external_location.this["metastore"].url
-  comment       = "CDEBite analytics catalog."
-  force_destroy = true
-
-  depends_on = [
-    databricks_external_location.this["metastore"],
-  ]
-}
-
-resource "databricks_schema" "this" {
-  for_each = toset(var.schema_names)
-
-  catalog_name = databricks_catalog.cdebite.name
-  name         = each.key
-  comment      = "CDEBite ${each.key} schema."
 }
 
 resource "databricks_sql_endpoint" "this" {

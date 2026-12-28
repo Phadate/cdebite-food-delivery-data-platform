@@ -1,9 +1,11 @@
 import json
+import logging
 import os
 import re
 from collections.abc import Mapping
 from contextlib import closing
 from datetime import UTC, datetime
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +22,8 @@ from ingestion.config import (
     AWS_SSM_PG_CREDENTIALS_PARAM,
     POSTGRES_SCHEMA,
 )
+
+logger = logging.getLogger(__name__)
 
 WATERMARK_COLUMNS = {
     "users": "updated_at",
@@ -87,16 +91,19 @@ def rows_to_arrow_table(
 def export_table_to_parquet(
     conn: psycopg2.extensions.connection,
     table_name: str,
-    output_dir: Path,
+    output_dir: Path | None,
     batch_size: int = 10_000,
     watermark_col: str | None = None,
     since_ts: str | None = None,
     until_ts: str | None = None,
     batch_id: str | None = None,
+    landing_writer: Any | None = None,
 ) -> int:
-    """Stream a table in batches and write Parquet part files. Returns total rows written."""
+    """Stream a table in batches to ADLS, or to a local directory for CLI use."""
     if batch_size <= 0:
         raise ValueError("batch_size must be greater than zero")
+    if landing_writer is None and output_dir is None:
+        raise ValueError("output_dir is required when no ADLS landing writer is set")
 
     ingested_at = datetime.now(UTC).isoformat()
     run_date = datetime.now(UTC).strftime("%Y-%m-%d")
@@ -104,8 +111,13 @@ def export_table_to_parquet(
     if batch_id:
         safe_batch_id = re.sub(r"[^A-Za-z0-9_.=-]", "_", batch_id)
         partition_path = f"{partition_path}/batch_id={safe_batch_id}"
-    table_out_dir = output_dir / "postgres" / table_name / partition_path
-    table_out_dir.mkdir(parents=True, exist_ok=True)
+    table_out_dir = (
+        output_dir / "postgres" / table_name / partition_path
+        if output_dir is not None
+        else None
+    )
+    if table_out_dir is not None:
+        table_out_dir.mkdir(parents=True, exist_ok=True)
 
     query = sql.SQL("SELECT * FROM {}.{}").format(
         sql.Identifier(POSTGRES_SCHEMA),
@@ -150,8 +162,21 @@ def export_table_to_parquet(
                 break
 
             arrow_table = rows_to_arrow_table(batch, columns, table_name, ingested_at)
-            out_file = table_out_dir / f"part-{part_idx:05d}.parquet"
-            pq.write_table(arrow_table, out_file, compression="snappy")
+            filename = f"part-{part_idx:05d}.parquet"
+            if landing_writer is not None:
+                parquet_buffer = BytesIO()
+                pq.write_table(arrow_table, parquet_buffer, compression="snappy")
+                landing_writer.write_bytes(
+                    f"{table_name}/{partition_path}/{filename}",
+                    parquet_buffer.getvalue(),
+                )
+            else:
+                assert table_out_dir is not None
+                pq.write_table(
+                    arrow_table,
+                    table_out_dir / filename,
+                    compression="snappy",
+                )
 
             total_rows += len(batch)
             part_idx += 1
@@ -202,9 +227,14 @@ def get_local_watermarks(output_dir: Path) -> dict[str, str]:
 def main(
     watermarks: Mapping[str, str] | None = None,
     batch_id: str | None = None,
+    landing_writer: Any | None = None,
 ) -> dict[str, str]:
     tables = ["users", "restaurants", "orders", "order_items", "payments", "couriers"]
-    output_dir = Path(os.getenv("LOCAL_LANDING_DIR", "/tmp/cdebite_landing"))
+    output_dir = (
+        Path(os.getenv("LOCAL_LANDING_DIR", "/tmp/cdebite_landing"))
+        if landing_writer is None
+        else None
+    )
     batch_size = int(os.getenv("PG_BATCH_SIZE", "10000"))
     previous_watermarks = watermarks or {}
     new_watermarks = dict(previous_watermarks)
@@ -234,14 +264,25 @@ def main(
                     since_ts=since_ts,
                     until_ts=until_ts,
                     batch_id=batch_id,
+                    landing_writer=landing_writer,
                 )
                 if watermark_col and until_ts is not None and (
                     since_ts is None or until_ts > since_ts
                 ):
                     new_watermarks[tbl] = until_ts
-                print(f"{tbl}: wrote {count} rows to {output_dir}/postgres/{tbl}")
+                logger.info(
+                    "Extracted PostgreSQL table=%s rows=%d output_path=%s",
+                    tbl,
+                    count,
+                    (
+                        output_dir / "postgres" / tbl
+                        if output_dir is not None
+                        else "ADLS landing"
+                    ),
+                )
     return new_watermarks
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
     main()

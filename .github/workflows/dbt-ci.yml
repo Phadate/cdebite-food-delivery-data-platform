@@ -1,0 +1,67 @@
+name: dbt integration checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "dbt/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/dbt-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dbt-test
+  cancel-in-progress: false
+
+jobs:
+  build-test:
+    name: Build and test cdebite_test
+    runs-on: ubuntu-latest
+    environment: test
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_HTTP_PATH: ${{ vars.DATABRICKS_HTTP_PATH }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      AZURE_STORAGE_ACCOUNT_NAME: ${{ vars.AZURE_STORAGE_ACCOUNT_NAME }}
+      DBT_TARGET: test
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+
+      - name: Install project dependencies
+        run: uv sync --locked --all-groups
+
+      - name: Install dbt packages
+        run: uv run dbt deps --project-dir dbt --profiles-dir dbt --target test
+
+      - name: Validate OAuth and warehouse connection
+        run: uv run dbt debug --project-dir dbt --profiles-dir dbt --target test
+
+      - name: Build models and run blocking tests
+        run: uv run dbt build --project-dir dbt --profiles-dir dbt --target test
+
+      - name: Generate Elementary report
+        run: uv run edr report --project-dir dbt --profiles-dir dbt --profile-target test --project-profile-target test
+
+      - name: Upload Elementary report
+        uses: actions/upload-artifact@v4
+        with:
+          name: elementary-test-report
+          path: dbt/edr_target/elementary_report.html
+          if-no-files-found: warn
+          retention-days: 14
