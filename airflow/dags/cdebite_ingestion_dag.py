@@ -171,8 +171,8 @@ def run_dbt_build() -> None:
 
 @dag(
     dag_id="cdebite_ingestion",
-    schedule="@daily",
-    start_date=pendulum.datetime(2026, 12, 21, tz="UTC"),
+    schedule="0 9 * * *",
+    start_date=pendulum.datetime(2026, 12, 21, tz="Europe/Lisbon"),
     catchup=False,
     max_active_runs=1,
     default_args=DAG_DEFAULT_ARGS,
