@@ -39,6 +39,7 @@ jobs:
 
       - name: Build and publish image
         uses: docker/build-push-action@v6
+        id: image
         with:
           context: .
           file: docker/Dockerfile
@@ -46,6 +47,8 @@ jobs:
           push: true
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/cdebite-airflow:${{ github.sha }}
-            ${{ secrets.DOCKERHUB_USERNAME }}/cdebite-airflow:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Report immutable image reference
+        run: echo "Published ${{ secrets.DOCKERHUB_USERNAME }}/cdebite-airflow@${{ steps.image.outputs.digest }}"

@@ -29,7 +29,7 @@ x-airflow-key-vault: &airflow-key-vault
 
 services:
   airflow-init:
-    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}
+    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image digest}
     pull_policy: always
     env_file: !override
       - ../.env.production
@@ -41,7 +41,7 @@ services:
       - ./logs:/opt/airflow/logs
 
   airflow-apiserver:
-    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}
+    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image digest}
     pull_policy: always
     env_file: !override
       - ../.env.production
@@ -53,7 +53,7 @@ services:
       - ./logs:/opt/airflow/logs
 
   airflow-scheduler:
-    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}
+    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image digest}
     pull_policy: always
     env_file: !override
       - ../.env.production
@@ -66,7 +66,7 @@ services:
         condition: service_healthy
 
   airflow-dag-processor:
-    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}
+    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image digest}
     pull_policy: always
     env_file: !override
       - ../.env.production
@@ -76,7 +76,7 @@ services:
       - ./logs:/opt/airflow/logs
 
   airflow-triggerer:
-    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}
+    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image digest}
     pull_policy: always
     env_file: !override
       - ../.env.production
@@ -86,7 +86,7 @@ services:
       - ./logs:/opt/airflow/logs
 
   airflow-worker:
-    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}
+    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image digest}
     pull_policy: always
     env_file: !override
       - ../.env.production

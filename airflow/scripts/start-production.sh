@@ -21,6 +21,14 @@ fi
 # Do not source it into this process; Compose reads only the values it needs.
 vault_url="$(sed -n 's/^AZURE_KEY_VAULT_URL=//p' .env | tail -n 1)"
 : "${vault_url:?Set AZURE_KEY_VAULT_URL in the protected VM .env}"
+
+airflow_image="$(sed -n 's/^AIRFLOW_IMAGE=//p' .env | tail -n 1 | tr -d '\"' | tr -d "'")"
+if [[ ! "$airflow_image" =~ ^[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]]; then
+  echo "AIRFLOW_IMAGE must be pinned to a Docker digest (repository@sha256:<64 hex characters>)." >&2
+  echo "Deploy through .github/workflows/deploy-production.yml to update the VM safely." >&2
+  exit 1
+fi
+
 secret_dir=/run/cdebite-airflow
 install -d -m 700 "$secret_dir"
 umask 077

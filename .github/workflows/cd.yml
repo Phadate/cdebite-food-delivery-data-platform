@@ -1,0 +1,96 @@
+name: cd
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: Commit SHA tag produced by docker-publish
+        required: true
+        type: string
+      start_vm:
+        description: Start the production VM before deploying
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: production-airflow
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy immutable image to production VM
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP || 'RG-CDEBITE-DATA-PLATFORM' }}
+      AZURE_VM_NAME: ${{ vars.AZURE_VM_NAME || 'vm-cdebite-prod-compute' }}
+      DOCKERHUB_REPOSITORY: ${{ vars.DOCKERHUB_REPOSITORY || 'phadate/cdebite-airflow' }}
+    steps:
+      - name: Validate image tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${{ inputs.image_tag }}" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "image_tag must be a 40-character commit SHA" >&2
+            exit 1
+          }
+
+      - name: Sign in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Resolve image tag to immutable digest
+        id: image
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="${DOCKERHUB_REPOSITORY}:${{ inputs.image_tag }}"
+          digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+            echo "Could not resolve a valid image digest for $image" >&2
+            exit 1
+          }
+          echo "ref=${DOCKERHUB_REPOSITORY}@${digest}" >> "$GITHUB_OUTPUT"
+          echo "Deploying ${DOCKERHUB_REPOSITORY}@${digest}"
+
+      - name: Sign in to Azure with workload identity
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Start production VM
+        if: ${{ inputs.start_vm }}
+        run: az vm start --resource-group "$AZURE_RESOURCE_GROUP" --name "$AZURE_VM_NAME"
+
+      - name: Update VM and restart Airflow on the immutable image
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_REF" =~ ^[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]]
+          vm_script=$(cat <<EOF
+          set -euo pipefail
+          cd /home/phadate/cdebite-food-delivery-data-platform
+          image_ref='$IMAGE_REF'
+          sed "s|^AIRFLOW_IMAGE=.*$|AIRFLOW_IMAGE=\$image_ref|" .env > .env.deploy
+          mv .env.deploy .env
+          ./airflow/scripts/start-production.sh pull
+          ./airflow/scripts/start-production.sh up -d --no-build
+          ./airflow/scripts/start-production.sh ps
+          EOF
+          )
+          az vm run-command invoke \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --name "$AZURE_VM_NAME" \
+            --command-id RunShellScript \
+            --scripts "$vm_script"
