@@ -103,7 +103,8 @@ jobs:
               --filter "label=com.docker.compose.service=$1" --format '{{.ID}}'
           }
 
-          deadline=$((SECONDS + 300))
+          # The production VM can take several minutes to settle after startup.
+          deadline=$((SECONDS + 900))
           while (( SECONDS < deadline )); do
             ready=true
             for service in airflow-init airflow-apiserver airflow-scheduler airflow-dag-processor airflow-triggerer airflow-worker postgres redis; do
@@ -131,6 +132,9 @@ jobs:
           done
           docker ps -a --filter label=com.docker.compose.project=airflow \
             --format '{{.Names}} | {{.Status}} | {{.Image}}'
+          while IFS= read -r container; do
+            docker inspect --format '{{.Name}} | {{if .State.Health}}health={{.State.Health.Status}} health_exit={{(index .State.Health.Log 0).ExitCode}}{{else}}state={{.State.Status}} exit={{.State.ExitCode}}{{end}}' "$container" || true
+          done < <(docker ps -aq --filter label=com.docker.compose.project=airflow)
           echo 'Timed out waiting for the requested image and healthy Airflow services' >&2
           exit 1
           VM_SCRIPT
