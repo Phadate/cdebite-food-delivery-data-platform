@@ -1,169 +1,48 @@
-# Azure infrastructure
+# Azure and Databricks infrastructure
 
-The Terraform configuration provisions the production Azure foundation for CDEBite.
+Terraform uses two roots with separate Azure Blob state keys. Apply the Azure root first because the Databricks root reads its outputs.
 
-## Resources
+| Root | Managed resources |
+| --- | --- |
+| [Azure](../infra/terraform) | Platform resource group, VNet and NSGs, private DNS and endpoints, ADLS Gen2, Key Vault, Linux VM, Databricks workspace and access connector, and the Entra dbt application and service principal. |
+| [Databricks](../infra/databricks) | Access connector storage credential, external locations, Unity Catalog catalogs and schemas, SQL warehouse, service principal registration, entitlements and data grants. |
 
-- Existing `CDC_Lakehouse_Lab` resource group for Terraform state and Key Vault.
-- Dedicated data-platform resource group containing ADLS Gen2 and Databricks.
-- Private virtual network, private DNS zones, and private endpoints.
-- VNet-injected Databricks workspace with no public IP.
-- Private compute VM for Terraform and Airflow network testing.
-- Managed identities and least-privilege RBAC.
+The Azure storage account contains private `landing`, `bronze`, `silver`, `gold`, `metastore` and `airflow-logs` containers. The Databricks catalogs point to managed storage paths in `metastore`. Verify the actual table location with `DESCRIBE DETAIL` before planning a move to a different container. The declared warehouse is 2X-Small serverless, one cluster and 15-minute auto-stop. Its configuration depends on regional availability and quota.
 
-The platform resources are created in `germanywestcentral`, where Azure Databricks
-is available for this subscription. The existing shared resources remain in
-`CDC_Lakehouse_Lab`.
+## Bootstrap a new environment
 
-## Terraform resource diagram
-
-```mermaid
-flowchart LR
-  Production["production Terraform"]
-
-  subgraph SharedRG["CDC_Lakehouse_Lab"]
-    SharedRGNode["Existing resource group"]
-    StateAccount["sttfstatecdcdev001"]
-    StateContainer["tfstate container"]
-    KeyVault["cdebitekv"]
-  end
-
-  subgraph DataRG["rg-cdebite-data-platform"]
-    DataRGNode["Resource group"]
-    VNet["vnet-cdebite-data-platform"]
-    NSG["Databricks NSG"]
-    PESubnet["Private endpoint subnet"]
-    computeSubnet["compute subnet"]
-    PublicSubnet["Databricks public subnet"]
-    PrivateSubnet["Databricks private subnet"]
-    DNS["Storage, Key Vault, and Databricks DNS zones"]
-    StoragePE["Storage private endpoint"]
-    StorageBlobPE["Storage Blob private endpoint"]
-    KeyVaultPE["Key Vault private endpoint"]
-    DatabricksPE["Databricks private endpoint"]
-    Storage["ADLS Gen2 account"]
-    Containers["landing / bronze / silver / gold"]
-    Databricks["Azure Databricks workspace"]
-    AccessConnector["Databricks access connector"]
-    ManagedRG["Databricks managed resource group"]
-    compute["vm-cdebite-prod-compute"]
-  end
-
-  subgraph Identity["Microsoft Entra identities"]
-    RuntimeSP["Runtime service principal"]
-    ConnectorIdentity["Access connector managed identity"]
-  end
-
-  SharedRGNode --> StateAccount
-  SharedRGNode --> KeyVault
-  StateAccount --> StateContainer
-
-  Production --> DataRGNode
-  DataRGNode --> VNet
-  VNet --> NSG
-  VNet --> PESubnet
-  VNet --> computeSubnet
-  VNet --> PublicSubnet
-  VNet --> PrivateSubnet
-  VNet --> DNS
-  PESubnet --> StoragePE --> Storage
-  PESubnet --> StorageBlobPE --> Storage
-  PESubnet --> KeyVaultPE --> KeyVault
-  PESubnet --> DatabricksPE --> Databricks
-  DNS --> StoragePE
-  DNS --> StorageBlobPE
-  DNS --> KeyVaultPE
-  DNS --> DatabricksPE
-  Storage --> Containers
-  PublicSubnet --> Databricks
-  PrivateSubnet --> Databricks
-  Databricks --> AccessConnector
-  AccessConnector --> ConnectorIdentity
-  Databricks --> ManagedRG
-  computeSubnet --> compute
-
-  RuntimeSP -->|"Storage Blob Data Contributor"| Storage
-  ConnectorIdentity -->|"Storage Blob Data Contributor"| Storage
-  RuntimeSP -->|"Existing Key Vault Secrets User assignment"| KeyVault
-
-  StateAccount -->|"Remote backend"| Production
-```
-
-The production configuration uses the existing `sttfstatecdcdev001` account as its
-remote backend. It reuses `cdebitekv` from `CDC_Lakehouse_Lab` and creates the
-`rg-cdebite-data-platform` platform resource group.
-
-The runtime service principal already has the `Key Vault Secrets User` role on
-`cdebitekv`, so Terraform does not create a duplicate role assignment.
-
-Terraform imports and manages the existing `cdebitekv` resource. Public network
-access is disabled and private endpoint access is configured through the platform
-network.
-
-## Temporary public-access test
-
-Public storage access is disabled by default. For a short-lived browser test:
+1. Create a shared resource group, an Azure Blob state account and a private state container. Grant the Terraform operator Azure Blob data-plane access. Keep state separate from analytical storage.
+2. Create an RBAC-enabled Key Vault in that shared resource group. Plan how the Terraform runner and VM will reach it over the private endpoint. The Azure root manages the vault and separately reads it as a data source, so it expects the vault to exist before the first plan. Import the vault into the Azure state.
+3. Set your backend values in [Azure backend](../infra/terraform/backend.tf), [Databricks backend](../infra/databricks/backend.tf) and the [Databricks remote-state block](../infra/databricks/providers.tf). Keep the Databricks root's state key separate from the Azure state key it reads.
+4. Prepare a private `terraform.tfvars` from the [example](../infra/terraform/terraform.tfvars.example). Supply your own subscription, shared resource group, vault, runtime principal object ID and SSH source CIDR. Set `compute_ssh_public_key` to the public key contents. Review all example values before using them.
 
 ```bash
-MY_IP=$(curl -sS https://ifconfig.me)
+az login
+az account set --subscription '<YOUR_SUBSCRIPTION_ID>'
 
-terraform -chdir=infra/terraform apply \
-  -target=module.storage.azurerm_storage_account.this \
-  -var enable_public_access_for_test=true \
-  -var "test_client_ip=${MY_IP}/32" \
-  -var "compute_ssh_public_key=$(ssh-keygen -y -f ~/.ssh/cdebitekeypair.pem)"
-```
-
-The storage account remains private-by-default because:
-
-- `network_rules.default_action` is `Deny`.
-- Only the test IP is allowed.
-- `enable_public_access_for_test` defaults to `false`.
-
-Immediately relock the account after verification:
-
-```bash
-terraform -chdir=infra/terraform apply \
-  -target=module.storage.azurerm_storage_account.this \
-  -var enable_public_access_for_test=false \
-  -var test_client_ip= \
-  -var "compute_ssh_public_key=$(ssh-keygen -y -f ~/.ssh/cdebitekeypair.pem)"
-```
-
-Verify the final state:
-
-```bash
-az storage account show \
-  --name stcdebite41bzpq \
-  --resource-group rg-cdebite-data-platform \
-  --query "{publicNetworkAccess:publicNetworkAccess,defaultAction:networkRuleSet.defaultAction,ipRules:networkRuleSet.ipRules}" \
-  -o json
-```
-
-## Apply production infrastructure
-
-```bash
 terraform -chdir=infra/terraform init
-terraform -chdir=infra/terraform apply \
-  -var subscription_id=<subscription-id> \
-  -var runtime_principal_object_id=<runtime-service-principal-object-id> \
-  -var "compute_ssh_public_key=$(ssh-keygen -y -f ~/.ssh/cdebitekeypair.pem)"
+terraform -chdir=infra/terraform import azurerm_key_vault.cdebite '<YOUR_KEY_VAULT_RESOURCE_ID>'
+terraform -chdir=infra/terraform plan
 ```
 
-The production backend uses the existing `sttfstatecdcdev001` storage account in
-`CDC_Lakehouse_Lab`. The existing `cdebitekv` Key Vault is reused rather than
-provisioned again.
+Review the plan before running `terraform -chdir=infra/terraform apply`. Apply from a runner that can reach the vault and state backend. An existing environment with its vault already in state skips the import step.
 
-## Secret handling
-
-Upload the Google service-account JSON to the existing Key Vault separately:
+Once Azure is ready, run the Databricks root using an identity authorized to manage the warehouse and Unity Catalog. Check the planned grants and warehouse ACL before applying.
 
 ```bash
-az keyvault secret set \
-  --vault-name <key-vault-name> \
-  --name google-service-account-json \
-  --file elevated-epoch-382310-6247e8277a49.json \
-  --encoding utf-8
+export DATABRICKS_AUTH_TYPE=azure-cli
+terraform -chdir=infra/databricks init
+terraform -chdir=infra/databricks plan
 ```
 
-Never store the service-account JSON or its private key in Terraform variables or source control.
+Apply with `terraform -chdir=infra/databricks apply` after review. Use the [Azure outputs](../infra/terraform/outputs.tf) for the storage account, Key Vault URI, Databricks workspace URL and dbt application ID. Both the host and the warehouse HTTP path are required in dbt.
+
+## Identity and network checks
+
+- The Airflow VM identity reads Key Vault and writes to ADLS. The Databricks access connector identity backs the Unity Catalog storage credential.
+- The Entra dbt principal is registered in the workspace and given Databricks SQL access, warehouse use, catalog and schema grants, and `READ_FILES` on Landing. The Terraform caller receives the interactive developer grants. Verify the exact principal and effective grants if the live workspace has drifted.
+- The VM has a public IP and a restricted SSH NSG rule. The production Airflow API server binds on VM loopback. Use an SSH tunnel from the approved admin address.
+- The Databricks workspace is VNet-injected and has private endpoint configuration. The workspace's public access setting remains enabled in Terraform. The ADLS firewall default is `Allow`, while anonymous container access and shared-key authentication are disabled. A production lockdown needs a verified route from the actual SQL warehouse to the ADLS endpoint before changing the default to `Deny`.
+- The VM needs outbound reachability to AWS, Supabase, Google APIs, the image registry and SMTP if alerts are enabled. Azure Managed Identity covers Azure calls. AWS credentials come from the configured Airflow Key Vault variable.
+
+The dbt client credential is written to Key Vault and also exists in Terraform state. Restrict access to both. Terraform rotation requires a later apply and a coordinated refresh of the GitHub test credential. See [deployment](deployment.md) and the [README secret table](../README.md#3-populate-azure-key-vault).
