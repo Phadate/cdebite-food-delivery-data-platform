@@ -1,6 +1,9 @@
 import json
+import logging
 from datetime import UTC, date, datetime
+from io import BytesIO
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pyarrow as pa
@@ -17,6 +20,8 @@ from ingestion.config import (
     LOCAL_LANDING_DIR,
     SCOPES,
 )
+
+logger = logging.getLogger(__name__)
 
 SPREADSHEET_SOURCES = {
     "courier_shifts_incentives": "Sheet1",
@@ -53,12 +58,13 @@ def rows_to_dataframe(rows: list) -> pd.DataFrame:
 
 def write_parquet(
     df: pd.DataFrame,
-    output_dir: Path,
+    output_dir: Path | None,
     dataset_name: str,
     spreadsheet_id: str,
     tab_name: str,
     ingested_at: str,
-) -> Path:
+    landing_writer: Any | None = None,
+) -> Path | str:
     """Write one raw Google Sheets extract atomically as Parquet."""
     run_date = date.today().isoformat()
     table = pa.Table.from_pandas(df, preserve_index=False)
@@ -71,6 +77,17 @@ def write_parquet(
     for name, value in metadata.items():
         table = table.append_column(name, pa.array([value] * len(df)))
 
+    relative_path = (
+        f"{dataset_name}/ingest_date={run_date}/part-00000.parquet"
+    )
+
+    if landing_writer is not None:
+        parquet_buffer = BytesIO()
+        pq.write_table(table, parquet_buffer, compression="snappy")
+        return landing_writer.write_bytes(relative_path, parquet_buffer.getvalue())
+
+    if output_dir is None:
+        raise ValueError("output_dir is required when no ADLS landing writer is set")
     output_dir = output_dir / "google_sheets" / dataset_name / f"ingest_date={run_date}"
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / "part-00000.parquet"
@@ -104,7 +121,7 @@ def get_google_service_account_info() -> dict:
     return json.loads(secret.value)
 
 
-def main() -> None:
+def main(landing_writer: Any | None = None) -> None:
     if not GOOGLE_SPREADSHEET_IDS:
         raise ValueError(
             "GOOGLE_SPREADSHEET_IDS must contain at least one spreadsheet ID"
@@ -114,8 +131,9 @@ def main() -> None:
             "GOOGLE_SPREADSHEET_IDS must contain one ID for each configured sheet"
         )
 
-    output_dir = Path(LOCAL_LANDING_DIR)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    output_dir = Path(LOCAL_LANDING_DIR) if landing_writer is None else None
+    if output_dir is not None:
+        output_dir.mkdir(parents=True, exist_ok=True)
     ingested_at = datetime.now(UTC).isoformat()
 
     creds = service_account.Credentials.from_service_account_info(
@@ -141,7 +159,7 @@ def main() -> None:
         )
         df = rows_to_dataframe(result.get("values", []))
         if df.empty:
-            print(f"[SKIP] {name}: sheet is empty.")
+            logger.info("Skipping empty Google Sheet source=%s", name)
             continue
 
         output_path = write_parquet(
@@ -151,9 +169,16 @@ def main() -> None:
             sheet_id,
             tab_name,
             ingested_at,
+            landing_writer=landing_writer,
         )
-        print(f"[OK] Saved {output_path} ({len(df)} rows)")
+        logger.info(
+            "Saved Google Sheets extract source=%s rows=%d path=%s",
+            name,
+            len(df),
+            output_path,
+        )
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
     main()

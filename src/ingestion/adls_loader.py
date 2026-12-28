@@ -1,6 +1,8 @@
 import hashlib
 import json
+import logging
 import re
+import uuid
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
@@ -11,6 +13,8 @@ from azure.identity import DefaultAzureCredential
 from azure.storage.filedatalake import DataLakeServiceClient
 
 from ingestion.config import get_required_env
+
+logger = logging.getLogger(__name__)
 
 SOURCE_NAMES = {"postgres", "s3", "google_sheets"}
 POSTGRES_WATERMARK_PATH = "_state/postgres_watermarks.json"
@@ -82,6 +86,202 @@ def _upload_immutable(
             f"Checksum collision at immutable ADLS path: {versioned_path}"
         )
     return versioned_path
+
+
+def _upload_immutable_bytes(
+    file_system_client: Any,
+    container_name: str,
+    destination_path: str,
+    content: bytes,
+    digest: str,
+    run_id: str,
+) -> str:
+    """Atomically write bytes to an immutable ADLS path."""
+    file_client = file_system_client.get_file_client(destination_path)
+    try:
+        existing_digest = _remote_sha256(file_client)
+    except ResourceNotFoundError:
+        target_path = destination_path
+    else:
+        if existing_digest == digest:
+            return destination_path
+        path = Path(destination_path)
+        target_path = f"{path.with_suffix('')}.sha256={digest[:16]}{path.suffix}"
+        versioned_client = file_system_client.get_file_client(target_path)
+        try:
+            existing_digest = _remote_sha256(versioned_client)
+        except ResourceNotFoundError:
+            pass
+        else:
+            if existing_digest != digest:
+                raise RuntimeError(
+                    f"Checksum collision at immutable ADLS path: {target_path}"
+                )
+            return target_path
+
+    safe_run_id = re.sub(r"[^A-Za-z0-9_.=-]", "_", run_id)
+    temporary_path = f"_temporary/{safe_run_id}/{uuid.uuid4().hex}.tmp"
+    _ensure_parent_directories(file_system_client, temporary_path)
+    _ensure_parent_directories(file_system_client, target_path)
+    temporary_client = file_system_client.get_file_client(temporary_path)
+    try:
+        temporary_client.upload_data(BytesIO(content), overwrite=True)
+        temporary_client.rename_file(f"{container_name}/{target_path}")
+    except ResourceExistsError:
+        existing_digest = _remote_sha256(
+            file_system_client.get_file_client(target_path)
+        )
+        if existing_digest != digest:
+            raise RuntimeError(
+                f"Concurrent write produced different content at {target_path}"
+            )
+    finally:
+        try:
+            temporary_client.delete_file()
+        except ResourceNotFoundError:
+            pass
+    return target_path
+
+
+class LandingWriter:
+    """Write one source's run directly to ADLS and publish its manifest last."""
+
+    def __init__(self, container_name: str, source_name: str, run_id: str) -> None:
+        if source_name not in SOURCE_NAMES:
+            raise ValueError(f"Unsupported source name: {source_name}")
+        self.container_name = container_name
+        self.source_name = source_name
+        self.run_id = run_id
+        self.file_system_client = get_file_system_client(container_name)
+        self.manifest_files: list[dict[str, str | int]] = []
+        self.file_count = 0
+        self.total_size_bytes = 0
+
+    def _source_path(self, relative_path: str) -> str:
+        path = Path(relative_path)
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError("Landing paths must stay within the source directory")
+        return f"{self.source_name}/{path.as_posix()}"
+
+    def _record_file(
+        self,
+        physical_path: str,
+        source_path: str,
+        size_bytes: int,
+        digest: str,
+        is_data_file: bool,
+    ) -> None:
+        self.manifest_files.append(
+            {
+                "path": physical_path,
+                "source_path": source_path,
+                "size_bytes": size_bytes,
+                "sha256": digest,
+            }
+        )
+        if is_data_file:
+            self.file_count += 1
+            self.total_size_bytes += size_bytes
+
+    def write_bytes(
+        self,
+        relative_path: str,
+        content: bytes,
+        *,
+        is_data_file: bool = True,
+    ) -> str:
+        """Write immutable source bytes and include them in the run manifest."""
+        source_path = self._source_path(relative_path)
+        digest = hashlib.sha256(content).hexdigest()
+        physical_path = _upload_immutable_bytes(
+            self.file_system_client,
+            self.container_name,
+            source_path,
+            content,
+            digest,
+            self.run_id,
+        )
+        self._record_file(
+            physical_path,
+            source_path,
+            len(content),
+            digest,
+            is_data_file,
+        )
+        return physical_path
+
+    def write_pointer(self, relative_path: str, content: bytes) -> str:
+        """Write a replaceable small metadata pointer at its stable ADLS path."""
+        source_path = self._source_path(relative_path)
+        _ensure_parent_directories(self.file_system_client, source_path)
+        client = self.file_system_client.get_file_client(source_path)
+        client.upload_data(BytesIO(content), overwrite=True)
+        digest = hashlib.sha256(content).hexdigest()
+        self._record_file(source_path, source_path, len(content), digest, False)
+        return source_path
+
+    def read_json(self, relative_path: str) -> dict[str, Any] | None:
+        """Read a source metadata pointer if it already exists in ADLS."""
+        client = self.file_system_client.get_file_client(
+            self._source_path(relative_path)
+        )
+        try:
+            content = client.download_file().readall()
+        except ResourceNotFoundError:
+            return None
+        value = json.loads(content)
+        if not isinstance(value, dict):
+            raise TypeError(f"ADLS metadata must be a JSON object: {relative_path}")
+        return value
+
+    def record_existing(
+        self,
+        relative_path: str,
+        *,
+        physical_path: str | None = None,
+        is_data_file: bool = True,
+    ) -> None:
+        """Include an unchanged remote file in this run without re-uploading it."""
+        source_path = self._source_path(relative_path)
+        actual_path = physical_path or source_path
+        client = self.file_system_client.get_file_client(actual_path)
+        properties = client.get_file_properties()
+        digest = _remote_sha256(client)
+        self._record_file(
+            actual_path,
+            source_path,
+            int(properties.size),
+            digest,
+            is_data_file,
+        )
+
+    def commit(self) -> None:
+        """Publish the run manifest only after every source object was committed."""
+        safe_run_id = re.sub(r"[^A-Za-z0-9_.=-]", "_", self.run_id)
+        manifest = {
+            "schema_version": 1,
+            "run_id": self.run_id,
+            "source": self.source_name,
+            "container": self.container_name,
+            "created_at_utc": datetime.now(UTC).isoformat(),
+            "file_count": self.file_count,
+            "total_size_bytes": self.total_size_bytes,
+            "files": self.manifest_files,
+        }
+        manifest_path = f"_manifests/{safe_run_id}/{self.source_name}.json"
+        _ensure_parent_directories(self.file_system_client, manifest_path)
+        manifest_client = self.file_system_client.get_file_client(manifest_path)
+        manifest_client.upload_data(
+            BytesIO(json.dumps(manifest, indent=2).encode("utf-8")),
+            overwrite=True,
+        )
+        logger.info(
+            "Committed ADLS landing source=%s files=%d bytes=%d run_id=%s",
+            self.source_name,
+            self.file_count,
+            self.total_size_bytes,
+            self.run_id,
+        )
 
 
 def upload_source(
@@ -230,10 +430,13 @@ def main() -> None:
             local_root,
             container_name,
         )
-        print(
-            f"Uploaded {uploaded_count} files from source "
-            f"'{source_name}' to container '{container_name}'."
+        logger.info(
+            "Uploaded ADLS source=%s files=%d container=%s",
+            source_name,
+            uploaded_count,
+            container_name,
         )
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
     main()
