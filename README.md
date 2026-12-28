@@ -4,7 +4,7 @@ CDEBite brings orders, payments, delivery activity and commercial trackers into 
 
 Airflow schedules daily extracts on an Azure Linux VM. Python writes Parquet to ADLS Gen2, and dbt runs the transformations on an Azure Databricks SQL warehouse. Unity Catalog governs the managed Delta tables. Production Airflow uses CeleryExecutor, Redis, PostgreSQL metadata, Azure Blob task logs and SMTP run notifications. Terraform provisions the Azure and Databricks resources. GitHub Actions runs checks, publishes Airflow images to Docker Hub and deploys an approved image digest to the VM.
 
-![Platform Architecture](<img width="840" height="535" alt="image" src="https://github.com/user-attachments/assets/4be44c5f-5f0e-41a2-a392-2ce85f1aa4a9" />)
+> Platform Architecture <img width="840" height="535" alt="image" src="https://github.com/user-attachments/assets/4be44c5f-5f0e-41a2-a392-2ce85f1aa4a9" />
 
 
 ## Architecture
@@ -40,15 +40,15 @@ The PostgreSQL extractor uses update watermarks for users, restaurants, orders a
 
 The [business decision log](docs/decision.md) records the definitions for GMV, delivered order value, commission, refunds, promotions and delivery timing. It is a local promotion record. Use the current dbt profiles and Terraform for catalog names and deployment settings.
 
-![Airflow DAG graph](<img width="1770" height="772" alt="image" src="https://github.com/user-attachments/assets/952ad911-f92d-454d-9469-e042154c57cd" />)
+> Airflow DAG graph <img width="1770" height="772" alt="image" src="https://github.com/user-attachments/assets/952ad911-f92d-454d-9469-e042154c57cd" />
 
-![dbt model lineage](<img width="1655" height="935" alt="image" src="https://github.com/user-attachments/assets/fe533b7a-b9ae-4b6f-a7dc-03efc13d22d5" />)
+> dbt model lineage <img width="1655" height="935" alt="image" src="https://github.com/user-attachments/assets/fe533b7a-b9ae-4b6f-a7dc-03efc13d22d5" />
 
-![Elementary test report](<img width="1764" height="951" alt="image" src="https://github.com/user-attachments/assets/9a40d7f0-3124-4a3d-9bef-b7ae5cfbc40b" />)
+> Elementary test report <img width="1764" height="951" alt="image" src="https://github.com/user-attachments/assets/9a40d7f0-3124-4a3d-9bef-b7ae5cfbc40b" />
 
-![Azure resource group](<img width="1950" height="1211" alt="image" src="https://github.com/user-attachments/assets/aa93e130-2def-481a-86cf-12821e449a19" />)
+> Azure resource group <img width="1950" height="1211" alt="image" src="https://github.com/user-attachments/assets/aa93e130-2def-481a-86cf-12821e449a19" />
 
-![Databricks Dbt tables](<img width="1858" height="1260" alt="image" src="https://github.com/user-attachments/assets/75ae9555-4429-478d-bb23-05437a8694b9" />)
+> Databricks Dbt tables <img width="1858" height="1260" alt="image" src="https://github.com/user-attachments/assets/75ae9555-4429-478d-bb23-05437a8694b9" />
 
 ## Repository structure
 
