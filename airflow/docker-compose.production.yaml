@@ -1,46 +1,146 @@
+x-airflow-key-vault: &airflow-key-vault
+  AIRFLOW__SECRETS__BACKEND: airflow.providers.microsoft.azure.secrets.key_vault.AzureKeyVaultBackend
+  AIRFLOW__SECRETS__BACKEND_KWARGS: >-
+    {"vault_url":"${AZURE_KEY_VAULT_URL:?Set AZURE_KEY_VAULT_URL}","connections_prefix":"airflow-connections","variables_prefix":"airflow-variables","config_prefix":"airflow-config"}
+  # The inherited local values must be removed so *_SECRET config options resolve.
+  AIRFLOW__CORE__FERNET_KEY: !reset null
+  AIRFLOW__CORE__FERNET_KEY_SECRET: fernet-key
+  AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: !reset null
+  AIRFLOW__DATABASE__SQL_ALCHEMY_CONN_SECRET: sql-alchemy-conn
+  AIRFLOW__API_AUTH__JWT_SECRET: !reset null
+  AIRFLOW__API_AUTH__JWT_SECRET_SECRET: jwt-secret
+  AIRFLOW__API__SECRET_KEY_SECRET: api-secret-key
+  AIRFLOW__API_AUTH__JWT_ISSUER: cdebite-production
+  AIRFLOW__CORE__EXECUTOR: CeleryExecutor
+  AIRFLOW__CELERY__BROKER_URL: redis://redis:6379/0
+  AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+  AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+  AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+  AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+  AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+  AIRFLOW_CONFIG: /opt/airflow/config/airflow.cfg
+  AIRFLOW__LOGGING__REMOTE_LOGGING: "true"
+  AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER: wasb://airflow
+  AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID: airflow_logs
+  AIRFLOW__LOGGING__DELETE_LOCAL_LOGS: "false"
+  AIRFLOW__AZURE_REMOTE_LOGGING__REMOTE_WASB_LOG_CONTAINER: airflow-logs
+  AIRFLOW__EMAIL__EMAIL_CONN_ID: smtp_default
+  AIRFLOW__EMAIL__EMAIL_BACKEND: airflow.utils.email.send_email_smtp
+
 services:
   airflow-init:
     image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}
     pull_policy: always
+    env_file: !override
+      - ../.env.production
     environment:
-      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:${AIRFLOW_DB_PASSWORD:?Set AIRFLOW_DB_PASSWORD}@postgres/airflow
-      AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?Set AIRFLOW_JWT_SECRET}
-      AIRFLOW__API_AUTH__JWT_ISSUER: cdebite-production
+      <<: *airflow-key-vault
+      _AIRFLOW_WWW_USER_PASSWORD: !reset null
+      AIRFLOW_ADMIN_PASSWORD_FROM_VARIABLE: "true"
+    volumes: !override
+      - ./logs:/opt/airflow/logs
 
   airflow-apiserver:
     image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}
     pull_policy: always
+    env_file: !override
+      - ../.env.production
     environment:
-      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:${AIRFLOW_DB_PASSWORD:?Set AIRFLOW_DB_PASSWORD}@postgres/airflow
-      AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?Set AIRFLOW_JWT_SECRET}
-      AIRFLOW__API_AUTH__JWT_ISSUER: cdebite-production
+      <<: *airflow-key-vault
     ports: !override
       - "127.0.0.1:8081:8080"
+    volumes: !override
+      - ./logs:/opt/airflow/logs
 
   airflow-scheduler:
     image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}
     pull_policy: always
+    env_file: !override
+      - ../.env.production
     environment:
-      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:${AIRFLOW_DB_PASSWORD:?Set AIRFLOW_DB_PASSWORD}@postgres/airflow
-      AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?Set AIRFLOW_JWT_SECRET}
-      AIRFLOW__API_AUTH__JWT_ISSUER: cdebite-production
+      <<: *airflow-key-vault
+    volumes: !override
+      - ./logs:/opt/airflow/logs
+    depends_on:
+      redis:
+        condition: service_healthy
 
   airflow-dag-processor:
     image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}
     pull_policy: always
+    env_file: !override
+      - ../.env.production
     environment:
-      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:${AIRFLOW_DB_PASSWORD:?Set AIRFLOW_DB_PASSWORD}@postgres/airflow
-      AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?Set AIRFLOW_JWT_SECRET}
-      AIRFLOW__API_AUTH__JWT_ISSUER: cdebite-production
+      <<: *airflow-key-vault
+    volumes: !override
+      - ./logs:/opt/airflow/logs
 
   airflow-triggerer:
     image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}
     pull_policy: always
+    env_file: !override
+      - ../.env.production
     environment:
-      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:${AIRFLOW_DB_PASSWORD:?Set AIRFLOW_DB_PASSWORD}@postgres/airflow
-      AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?Set AIRFLOW_JWT_SECRET}
-      AIRFLOW__API_AUTH__JWT_ISSUER: cdebite-production
+      <<: *airflow-key-vault
+    volumes: !override
+      - ./logs:/opt/airflow/logs
+
+  airflow-worker:
+    image: ${AIRFLOW_IMAGE:?Set AIRFLOW_IMAGE to a pinned Docker Hub image tag}
+    pull_policy: always
+    env_file: !override
+      - ../.env.production
+    command: celery worker
+    volumes: !override
+      - ./logs:/opt/airflow/logs
+    user: "${AIRFLOW_UID:-50000}:0"
+    environment:
+      <<: *airflow-key-vault
+      DBT_TARGET: prod
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "5"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'celery --app airflow.providers.celery.executors.celery_executor.app inspect ping -d "celery@$${HOSTNAME}"',
+        ]
+      interval: 30s
+      timeout: 30s
+      retries: 5
+      start_period: 120s
+    restart: unless-stopped
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
 
   postgres:
     environment:
-      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:?Set AIRFLOW_DB_PASSWORD}
+      POSTGRES_PASSWORD: !reset null
+      POSTGRES_PASSWORD_FILE: /run/secrets/airflow_db_password
+    secrets:
+      - airflow_db_password
+
+secrets:
+  airflow_db_password:
+    file: ${AIRFLOW_DB_PASSWORD_FILE:?Run airflow/scripts/start-production.sh to fetch the DB password from Key Vault}

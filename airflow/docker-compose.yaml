@@ -25,8 +25,12 @@ x-airflow-common:
     - ./logs:/opt/airflow/logs
     - ./config:/opt/airflow/config
     - ./plugins:/opt/airflow/plugins
-    - ../data:/tmp/cdebite_landing
   user: "${AIRFLOW_UID:-50000}:0"
+  logging:
+    driver: local
+    options:
+      max-size: "10m"
+      max-file: "5"
   depends_on:
     postgres:
       condition: service_healthy
@@ -34,6 +38,11 @@ x-airflow-common:
 services:
   postgres:
     image: postgres:16
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "5"
     environment:
       POSTGRES_USER: airflow
       POSTGRES_PASSWORD: airflow
@@ -57,9 +66,14 @@ services:
         airflow db migrate
         users="$$(airflow users list --output json)"
         if ! grep -q "\"username\": \"$${_AIRFLOW_WWW_USER_USERNAME}\"" <<< "$${users}"; then
+          if [ "$${AIRFLOW_ADMIN_PASSWORD_FROM_VARIABLE:-false}" = "true" ]; then
+            admin_password="$$(python -c 'from airflow.sdk import Variable; print(Variable.get("admin_password"))')"
+          else
+            admin_password="$${_AIRFLOW_WWW_USER_PASSWORD}"
+          fi
           airflow users create \
             --username "$${_AIRFLOW_WWW_USER_USERNAME}" \
-            --password "$${_AIRFLOW_WWW_USER_PASSWORD}" \
+            --password "$${admin_password}" \
             --firstname CDEBite \
             --lastname Admin \
             --role Admin \
@@ -83,9 +97,9 @@ services:
           "http://localhost:8080/api/v2/monitor/health",
         ]
       interval: 30s
-      timeout: 10s
+      timeout: 30s
       retries: 5
-      start_period: 30s
+      start_period: 120s
     restart: unless-stopped
     depends_on:
       airflow-init:
@@ -98,12 +112,12 @@ services:
       test:
         [
           "CMD-SHELL",
-          'airflow jobs check --job-type SchedulerJob --hostname "$${HOSTNAME}"',
+          "curl --fail http://localhost:8974/health",
         ]
       interval: 30s
-      timeout: 10s
+      timeout: 30s
       retries: 5
-      start_period: 30s
+      start_period: 120s
     restart: unless-stopped
     depends_on:
       airflow-init:
@@ -119,9 +133,9 @@ services:
           'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"',
         ]
       interval: 30s
-      timeout: 10s
+      timeout: 30s
       retries: 5
-      start_period: 30s
+      start_period: 120s
     restart: unless-stopped
     depends_on:
       airflow-init:
@@ -137,9 +151,9 @@ services:
           'airflow jobs check --job-type TriggererJob --hostname "$${HOSTNAME}"',
         ]
       interval: 30s
-      timeout: 10s
+      timeout: 30s
       retries: 5
-      start_period: 30s
+      start_period: 120s
     restart: unless-stopped
     depends_on:
       airflow-init:
