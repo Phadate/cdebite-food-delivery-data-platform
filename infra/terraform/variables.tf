@@ -42,7 +42,7 @@ variable "storage_account_name_prefix" {
 variable "storage_container_names" {
   type        = list(string)
   default     = ["landing", "bronze", "silver", "gold", "metastore"]
-  description = "ADLS Gen2 containers for raw and modeled data."
+  description = "ADLS Gen2 containers for raw and modeled data; Terraform also ensures the dedicated airflow-logs container exists."
 }
 
 variable "storage_network_default_action" {
