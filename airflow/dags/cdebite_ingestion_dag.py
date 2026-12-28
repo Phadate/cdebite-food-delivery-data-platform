@@ -18,13 +18,20 @@ from ingestion import (
 from ingestion.aws_credentials import configure_aws_credentials
 from ingestion.config import (
     AZURE_STORAGE_CONTAINER_LANDING,
-
     get_required_env,
 )
 
 EMAIL_NOTIFICATIONS_ENABLED = (
     os.getenv("AIRFLOW_RUN_EMAIL_NOTIFICATIONS", "false").lower() == "true"
 )
+
+DAG_DEFAULT_ARGS = {
+    "retries": 2,
+    "retry_delay": pendulum.duration(minutes=5),
+    "retry_exponential_backoff": True,
+    "max_retry_delay": pendulum.duration(minutes=30),
+    "execution_timeout": pendulum.duration(hours=2),
+}
 
 
 def _email_dag_run_status(context: dict[str, Any], status: str) -> None:
@@ -168,6 +175,7 @@ def run_dbt_build() -> None:
     start_date=pendulum.datetime(2026, 12, 21, tz="UTC"),
     catchup=False,
     max_active_runs=1,
+    default_args=DAG_DEFAULT_ARGS,
     on_success_callback=(
         notify_dag_run_success if EMAIL_NOTIFICATIONS_ENABLED else None
     ),
