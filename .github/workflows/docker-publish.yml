@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - docker/**
+      - airflow/**
       - src/**
       - dbt/**
       - pyproject.toml

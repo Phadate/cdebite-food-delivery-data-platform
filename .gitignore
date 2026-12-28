@@ -10,6 +10,7 @@
 *.userosscache
 *.sln.docstates
 *.env
+.env.production
 
 # User-specific files (MonoDevelop/Xamarin Studio)
 *.userprefs
@@ -439,3 +440,14 @@ crash.log
 *.tfvars
 *.tfvars.json
 !*.tfvars.example
+
+# dbt and Elementary generated artifacts
+dbt/edr_target/
+dbt/.user.yml
+
+# Local development artifacts
+.DS_Store
+__pycache__/
+**/__pycache__/
+edr_target/
+dbt/logs/
