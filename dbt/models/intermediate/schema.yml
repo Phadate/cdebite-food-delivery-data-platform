@@ -2,64 +2,64 @@ version: 2
 
 models:
   - name: int_postgres__users
-    description: Latest record per user; direct personal identifiers are omitted from this Silver intermediate view.
+    description: Latest user record with normalized city and status; direct personal identifiers are intentionally omitted.
     columns:
       - name: user_id
         data_tests: [not_null, unique]
   - name: int_postgres__restaurants
-    description: Latest record per restaurant; precise address and coordinates are omitted pending a location-access policy.
+    description: Latest restaurant record with normalized names and geography; precise address and coordinates are intentionally omitted.
     columns:
       - name: restaurant_id
         data_tests: [not_null, unique]
   - name: int_postgres__orders
-    description: Latest record per order; precise delivery coordinates are omitted pending a location-access policy.
+    description: Latest order record with normalized status and promo code, order date, duration, and total validation.
     columns:
       - name: order_id
         data_tests: [not_null, unique]
   - name: int_postgres__order_items
-    description: One latest extracted record per order item.
+    description: Latest extracted order item with integer quantity and line total validation.
     columns:
       - name: order_item_id
         data_tests: [not_null, unique]
   - name: int_postgres__payments
-    description: Latest record per payment attempt.
+    description: Latest extracted payment attempt per payment ID with an order-level latest-attempt flag.
     columns:
       - name: payment_id
         data_tests: [not_null, unique]
   - name: int_postgres__couriers
-    description: Latest record per courier; direct personal identifiers are omitted.
+    description: Latest courier record with normalized city and vehicle type; direct personal identifiers are omitted.
     columns:
       - name: courier_id
         data_tests: [not_null, unique]
   - name: int_s3__app_events
-    description: Latest ingested copy per application event.
+    description: Latest copy per event with parsed event properties and normalized categories.
     columns:
       - name: event_id
         data_tests: [not_null, unique]
   - name: int_s3__driver_gps_pings
-    description: Latest received copy per GPS ping; exact coordinates remain in restricted Bronze.
+    description: Latest copy per GPS ping; exact coordinates remain only in restricted Bronze.
     columns:
       - name: ping_id
         data_tests: [not_null, unique]
   - name: int_google_sheets__courier_shifts_incentives
-    description: Latest sheet row per shift. Spreadsheet serial timestamps represent UTC and should be interpreted as UTC when converted.
+    description: Latest shift with UTC spreadsheet serial conversion, normalized labels, monetary types, and duration.
     columns:
       - name: shift_id
         data_tests: [not_null, unique]
   - name: int_google_sheets__marketing_campaigns_promos
-    description: Latest sheet row per campaign or promotion. Spreadsheet date serial timestamps represent UTC and should be interpreted as UTC when converted.
+    description: Latest promotion with normalized labels, decimal values, and converted sheet dates.
     columns:
       - name: campaign_promo_id
         data_tests: [not_null, unique]
   - name: int_google_sheets__restaurant_commission_contracts
-    description: Latest copy of each restaurant commission contract version, preserving effective-date history.
+    description: Latest copy of each contract effective-date version, preserving contract history.
     columns:
       - name: contract_id
         data_tests: [not_null]
       - name: effective_from
         data_tests: [not_null]
   - name: int_google_sheets__support_refunds_disputes
-    description: Latest sheet row per support ticket. Refund accounting policy remains a business decision.
+    description: Latest support ticket with converted UTC timestamp, decimal refund amount, and normalized status/reason.
     columns:
       - name: ticket_id
         data_tests: [not_null, unique]

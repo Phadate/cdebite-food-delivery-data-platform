@@ -18,11 +18,19 @@ models:
       +file_format: delta
     intermediate:
       +schema: silver
-      +materialized: view
+      +materialized: table
+      +file_format: delta
     marts:
       +schema: gold
       +materialized: table
       +file_format: delta
+  elementary:
+    +schema: elementary
+
+on-run-start:
+  - "{{ elementary.on_run_start() }}"
+on-run-end:
+  - "{{ elementary.on_run_end() }}"
 
 vars:
   landing_container: "{{ env_var('AZURE_STORAGE_CONTAINER_LANDING', 'landing') }}"

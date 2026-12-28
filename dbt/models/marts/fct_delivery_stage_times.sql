@@ -4,6 +4,7 @@ with order_context as (
     select
         orders.order_id,
         to_date(orders.placed_at) as order_date,
+        to_date(from_utc_timestamp(orders.placed_at, 'Europe/Lisbon')) as order_date_lisbon,
         hour(orders.placed_at) as order_hour_utc,
         orders.placed_at,
         orders.preparing_at,
@@ -27,6 +28,7 @@ with order_context as (
 select
     order_id,
     order_date,
+    order_date_lisbon,
     order_hour_utc,
     order_status,
     restaurant_id,

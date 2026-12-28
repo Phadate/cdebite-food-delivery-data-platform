@@ -4,6 +4,7 @@ select
     payments.payment_id,
     payments.order_id,
     to_date(orders.placed_at) as order_date,
+    to_date(from_utc_timestamp(orders.placed_at, 'Europe/Lisbon')) as order_date_lisbon,
     orders.order_status,
     orders.restaurant_id,
     restaurants.city as restaurant_city,

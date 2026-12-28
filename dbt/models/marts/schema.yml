@@ -1,33 +1,128 @@
 version: 2
 
 models:
-  - name: fct_payment_attempts
-    description: One row per payment attempt, preserving status, method and retry number for payment reliability analysis.
+  - name: dim_date
+    description: Date spine spanning modeled source dates and campaign boundaries.
+    columns:
+      - name: date
+        data_tests: [not_null, unique]
+  - name: dim_users
+    description: User dimension with direct personal identifiers excluded.
+    columns:
+      - name: user_id
+        data_tests: [not_null, unique]
+  - name: dim_restaurants
+    description: Restaurant dimension; restaurant_id is the entity key and names are not used to group restaurants.
+    columns:
+      - name: restaurant_id
+        data_tests: [not_null, unique]
+  - name: dim_couriers
+    description: Courier dimension without direct personal identifiers.
+    columns:
+      - name: courier_id
+        data_tests: [not_null, unique]
+  - name: dim_promotions
+    description: Promotion dimension retaining campaign identity and eligibility attributes.
+    columns:
+      - name: campaign_promo_id
+        data_tests: [not_null, unique]
+  - name: dim_commission_contracts
+    description: Commission contract versions with effective dates preserved.
+    columns:
+      - name: contract_id
+        data_tests: [not_null]
+      - name: effective_from
+        data_tests: [not_null]
+  - name: fct_orders
+    description: One row per latest order, enriched with promotion and effective commission details.
+    columns:
+      - name: order_id
+        data_tests: [not_null, unique]
+      - name: user_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_users')
+                field: user_id
+      - name: restaurant_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_restaurants')
+                field: restaurant_id
+      - name: courier_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_couriers')
+                field: courier_id
+  - name: fct_order_items
+    description: One row per order line; item category is retained as source data and is not inferred from item name.
+    columns:
+      - name: order_item_id
+        data_tests: [not_null, unique]
+      - name: order_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('fct_orders')
+                field: order_id
+  - name: fct_payments
+    description: One row per payment attempt with a deterministic latest-attempt flag.
     columns:
       - name: payment_id
         data_tests: [not_null, unique]
       - name: order_id
         data_tests:
-          - not_null
           - relationships:
               arguments:
-                to: ref('int_postgres__orders')
+                to: ref('fct_orders')
                 field: order_id
-      - name: payment_status
-        data_tests: [not_null]
-  - name: fct_payment_reliability
-    description: One row per order, summarizing payment attempts without counting retries as additional sales.
+  - name: fct_refunds
+    description: One row per latest support refund ticket.
     columns:
-      - name: order_id
+      - name: ticket_id
         data_tests: [not_null, unique]
-      - name: payment_outcome
-        data_tests: [not_null]
-  - name: fct_delivery_stage_times
-    description: One row per order with observed lifecycle timestamps and stage durations in UTC minutes. is_late_over_60_minutes_analytical applies an analytical >60-minute rule to delivered orders only; it is not a source-defined SLA.
+  - name: fct_courier_shifts
+    description: One row per shift with derived date and time duration.
     columns:
-      - name: order_id
+      - name: shift_id
         data_tests: [not_null, unique]
-      - name: order_date
-        data_tests: [not_null]
-      - name: is_late_over_60_minutes_analytical
-        description: Null until delivered; true only when observed placement-to-delivery duration is greater than 60 minutes.
+      - name: courier_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_couriers')
+                field: courier_id
+  - name: fct_app_events
+    description: One row per app event with event properties parsed into analytics fields.
+    columns:
+      - name: event_id
+        data_tests: [not_null, unique]
+  - name: agg_daily_city_orders
+    description: Daily order totals, cancellation rate, delivered merchandise GMV, and duration by restaurant city.
+  - name: agg_restaurant_performance_monthly
+    description: Monthly order, GMV, item, commission, and active-day aggregates by restaurant.
+  - name: agg_courier_performance_daily
+    description: Daily delivered order count and deliveries per scheduled shift hour by courier.
+  - name: agg_promo_effectiveness
+    description: Descriptive promotion order and GMV metrics with a global delivered-order baseline; not causal lift or ROI.
+  - name: v_order_enriched
+    description: Convenience view combining orders, restaurant context, and latest payment attempt.
+  - name: v_order_items_enriched
+    description: Convenience view combining order lines with order and restaurant context.
+  - name: mv_order_kpis
+    description: Unity Catalog metric view for core order KPIs.
+
+  - name: agg_app_funnel_daily
+    description: Session-grain funnel stage reach, grouped by the Lisbon date of the first session event.
+    columns:
+      - name: stat_date
+        data_tests: [not_null, unique]
+  - name: v_refund_reconciliation
+    description: Refund tickets with matched order and latest-payment context; orphan tickets remain visible.
+  - name: reconciliation_orphan_refunds
+    description: Approved refund tickets whose order_id is absent from the order fact.
+    columns:
+      - name: ticket_id
+        data_tests: [not_null, unique]
