@@ -1,4 +1,4 @@
-name: cd
+name: CD
 
 on:
   workflow_dispatch:
@@ -26,7 +26,9 @@ jobs:
     name: Deploy immutable image to production VM
     runs-on: ubuntu-latest
     environment: production
+    if: github.ref == 'refs/heads/main'
     env:
+      IMAGE_TAG: ${{ inputs.image_tag }}
       AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP || 'RG-CDEBITE-DATA-PLATFORM' }}
       AZURE_VM_NAME: ${{ vars.AZURE_VM_NAME || 'vm-cdebite-prod-compute' }}
       DOCKERHUB_REPOSITORY: ${{ vars.DOCKERHUB_REPOSITORY || 'phadate/cdebite-airflow' }}
@@ -35,7 +37,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "${{ inputs.image_tag }}" =~ ^[0-9a-f]{40}$ ]] || {
+          [[ "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]] || {
             echo "image_tag must be a 40-character commit SHA" >&2
             exit 1
           }
@@ -51,7 +53,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          image="${DOCKERHUB_REPOSITORY}:${{ inputs.image_tag }}"
+          image="${DOCKERHUB_REPOSITORY}:${IMAGE_TAG}"
           digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
             echo "Could not resolve a valid image digest for $image" >&2
@@ -77,20 +79,70 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$IMAGE_REF" =~ ^[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]]
-          vm_script=$(cat <<EOF
+          [[ "$IMAGE_REF" =~ ^[a-z0-9][a-z0-9._/-]+@sha256:[0-9a-f]{64}$ ]]
+          vm_script=$(printf '#!/bin/bash\nimage_ref=%s\n' "$IMAGE_REF"
+          cat <<'VM_SCRIPT'
           set -euo pipefail
           cd /home/phadate/cdebite-food-delivery-data-platform
-          image_ref='$IMAGE_REF'
-          sed "s|^AIRFLOW_IMAGE=.*$|AIRFLOW_IMAGE=\$image_ref|" .env > .env.deploy
-          mv .env.deploy .env
-          ./airflow/scripts/start-production.sh pull
-          ./airflow/scripts/start-production.sh up -d --no-build
-          ./airflow/scripts/start-production.sh ps
-          EOF
+          umask 077
+          env_file=$(mktemp .env.deploy.XXXXXX)
+          trap 'rm -f -- "$env_file"' EXIT
+          awk -v image="$image_ref" '
+            /^AIRFLOW_IMAGE=/ { if (!updated++) print "AIRFLOW_IMAGE=" image; next }
+            { print }
+            END { if (!updated) print "AIRFLOW_IMAGE=" image }
+          ' .env > "$env_file"
+          chown --reference=.env "$env_file"
+          mv -- "$env_file" .env
+          unset AIRFLOW_IMAGE
+          bash ./airflow/scripts/start-production.sh pull
+          bash ./airflow/scripts/start-production.sh up -d --no-build --pull never
+
+          compose_containers() {
+            docker ps -a --filter label=com.docker.compose.project=airflow \
+              --filter "label=com.docker.compose.service=$1" --format '{{.ID}}'
+          }
+
+          deadline=$((SECONDS + 300))
+          while (( SECONDS < deadline )); do
+            ready=true
+            for service in airflow-init airflow-apiserver airflow-scheduler airflow-dag-processor airflow-triggerer airflow-worker postgres redis; do
+              container=$(compose_containers "$service")
+              if [[ ! "$container" =~ ^[[:xdigit:]]+$ ]]; then
+                ready=false
+                continue
+              fi
+              status=$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container")
+              if [[ "$service" == airflow-* ]]; then
+                deployed_image=$(docker inspect --format '{{.Config.Image}}' "$container")
+                [[ "$deployed_image" == "$image_ref" ]] || ready=false
+              fi
+              if [[ "$service" == airflow-init ]]; then
+                [[ "$status" == 'exited 0 '* ]] || ready=false
+              else
+                [[ "$status" == 'running 0 healthy' ]] || ready=false
+              fi
+            done
+            if [[ "$ready" == true ]]; then
+              printf 'CDEBITE_DEPLOYMENT_VERIFIED=%s\n' "$image_ref"
+              exit 0
+            fi
+            sleep 10
+          done
+          docker ps -a --filter label=com.docker.compose.project=airflow \
+            --format '{{.Names}} | {{.Status}} | {{.Image}}'
+          echo 'Timed out waiting for the requested image and healthy Airflow services' >&2
+          exit 1
+          VM_SCRIPT
           )
-          az vm run-command invoke \
+          result=$(az vm run-command invoke \
             --resource-group "$AZURE_RESOURCE_GROUP" \
             --name "$AZURE_VM_NAME" \
             --command-id RunShellScript \
-            --scripts "$vm_script"
+            --scripts "$vm_script" \
+            --query 'value[].message' -o tsv)
+          printf '%s\n' "$result"
+          if ! grep -Fxq "CDEBITE_DEPLOYMENT_VERIFIED=$IMAGE_REF" <<< "$result"; then
+            echo 'The VM did not confirm a healthy deployment of the requested digest.' >&2
+            exit 1
+          fi
