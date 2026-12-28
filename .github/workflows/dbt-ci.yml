@@ -23,6 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: test
     env:
+      # The pinned Elementary CLI imports Pydantic v1, which fails on Python 3.14.
+      UV_PYTHON: '3.13'
       DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
       DATABRICKS_HTTP_PATH: ${{ vars.DATABRICKS_HTTP_PATH }}
       DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
@@ -41,7 +43,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version-file: .python-version
+          python-version: ${{ env.UV_PYTHON }}
 
       - name: Install project dependencies
         run: uv sync --locked --all-groups

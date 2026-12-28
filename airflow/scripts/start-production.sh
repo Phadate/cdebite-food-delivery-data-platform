@@ -25,7 +25,7 @@ vault_url="$(sed -n 's/^AZURE_KEY_VAULT_URL=//p' .env | tail -n 1)"
 airflow_image="$(sed -n 's/^AIRFLOW_IMAGE=//p' .env | tail -n 1 | tr -d '\"' | tr -d "'")"
 if [[ ! "$airflow_image" =~ ^[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]]; then
   echo "AIRFLOW_IMAGE must be pinned to a Docker digest (repository@sha256:<64 hex characters>)." >&2
-  echo "Deploy through .github/workflows/deploy-production.yml to update the VM safely." >&2
+  echo "Deploy through .github/workflows/cd.yml to update the VM safely." >&2
   exit 1
 fi
 
